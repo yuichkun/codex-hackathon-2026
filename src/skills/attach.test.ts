@@ -1,0 +1,194 @@
+// Exercise the host-to-store connection using real operations and a runtime whose runs
+// finish only when the test chooses. This lets edits overtake earlier runs deterministically.
+import { describe, expect, it, vi } from 'vite-plus/test';
+import type { Op } from '../core/ops.ts';
+import { PPQ } from '../core/schema.ts';
+import { createStore } from '../core/store.ts';
+import type { BuiltSkill, HostSkills } from '../host/api.ts';
+import { attachSkills } from './attach.ts';
+import type { SkillInputData } from './input.ts';
+import { number, type SkillOutput } from './kit.ts';
+import type { SkillRuntime } from './runtime.ts';
+
+const built = { name: 'pulse', builtAt: 1, code: 'first build' };
+const description = {
+  title: 'Pulse',
+  description: 'Repeat a note.',
+  controls: { density: number({ label: 'Density', min: 1, max: 8, step: 1, default: 2 }) },
+};
+
+// Let the queued promise continuations (including store listeners) finish.
+const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+function output(pitch: number): SkillOutput {
+  return {
+    notes: [{ pitch, start: 0, length: PPQ }],
+    controllers: [{ at: 0, controller: 64, value: 127 }],
+    note: 'One pulse',
+  };
+}
+
+async function setup() {
+  const store = createStore();
+  function edit(...ops: Op[]) {
+    const result = store.commit({ author: { kind: 'human' }, ops });
+    if (!result.ok) throw new Error(result.error.message);
+  }
+  edit({ op: 'addTrack' });
+  const listeners = new Set<(skill: BuiltSkill) => void>();
+  const host: HostSkills = {
+    list: async () => [built],
+    onChange(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    libraryPath: async () => '',
+  };
+  const runs: {
+    input: SkillInputData;
+    resolve: (output: SkillOutput) => void;
+    reject: (reason: Error) => void;
+  }[] = [];
+  const runtime = {
+    setSkill: vi.fn(async (_skill: BuiltSkill) => {}),
+    describe: async () => description,
+    run: (_name, input) => new Promise((resolve, reject) => runs.push({ input, resolve, reject })),
+  } satisfies SkillRuntime;
+  const attachment = attachSkills(store, runtime, host);
+  await attachment.ready;
+  const place = () =>
+    edit({ op: 'placeSkill', track: 't1', skill: 'pulse', start: 0, length: 4 * PPQ });
+  const region = () => {
+    const item = store.project.tracks[0]!.regions[0];
+    if (item?.kind !== 'notes') throw new Error('Expected the placed note region.');
+    return item;
+  };
+  const rebuild = (build: BuiltSkill) => listeners.forEach((listener) => listener(build));
+  return { store, edit, runs, runtime, attachment, place, region, rebuild };
+}
+
+describe('attached skills', () => {
+  it('joins output to its edit and restores both sides on undo and redo without another run', async () => {
+    const { store, edit, runs, runtime, attachment, place, region } = await setup();
+    expect(runtime.setSkill).toHaveBeenCalledWith(built);
+    expect(attachment.catalog.get('pulse')).toEqual(description);
+    place();
+    await settle();
+    expect(runs[0]!.input.values.density).toBe(2);
+    runs[0]!.resolve(output(60));
+    await settle();
+    const before = region();
+    expect(before.notes[0]?.pitch).toBe(60);
+    expect(before.controllers).toEqual(output(60).controllers);
+    expect(attachment.regions.get('r1')?.note).toBe('One pulse');
+
+    edit({ op: 'setSkill', region: 'r1', values: { density: 4 } });
+    await settle();
+    expect(runs[1]!.input.values.density).toBe(4);
+    runs[1]!.resolve(output(72));
+    await settle();
+    const after = region();
+    expect(after.notes[0]?.pitch).toBe(72);
+    expect(store.history).toHaveLength(3); // Add track, place skill, change density.
+    expect(store.undo()).toBe(true);
+    await settle();
+    expect(region()).toEqual(before);
+    expect(store.redo()).toBe(true);
+    await settle();
+    expect(region()).toEqual(after);
+    expect(runs).toHaveLength(2);
+  });
+
+  it('reruns an unfinished placement on redo after discarding its first result', async () => {
+    const { store, runs, place, region } = await setup();
+    place();
+    await settle();
+    expect(runs).toHaveLength(1);
+    expect(store.undo()).toBe(true);
+    runs[0]!.resolve(output(60));
+    await settle();
+    expect(store.project.tracks[0]!.regions).toHaveLength(0);
+
+    expect(store.redo()).toBe(true);
+    await settle();
+    expect(region().notes).toEqual([]);
+    expect(runs).toHaveLength(2);
+    runs[1]!.resolve(output(72));
+    await settle();
+    expect(region().notes[0]?.pitch).toBe(72);
+    expect(store.history).toHaveLength(2);
+  });
+
+  it('uses changed material, curves and length and discards obsolete successes and errors', async () => {
+    const { edit, runs, attachment, place, region } = await setup();
+    place();
+    edit({ op: 'addNoteRegion', track: 't1', start: 0, length: PPQ });
+    edit({ op: 'setSkill', region: 'r1', material: ['r2'] });
+    await settle();
+    const first = runs.at(-1)!;
+    expect(first.input.material).toEqual([[]]);
+
+    edit({ op: 'addNotes', region: 'r2', notes: [{ pitch: 65, start: 0, length: PPQ }] });
+    await settle();
+    const second = runs.at(-1)!;
+    expect(second.input.material[0]?.[0]?.pitch).toBe(65);
+
+    const points = [
+      { at: 0, value: 2 },
+      { at: 1, value: 8 },
+    ];
+    edit({ op: 'setRegion', region: 'r1', length: 8 * PPQ });
+    await settle();
+    expect(runs.at(-1)!.input.range.length).toBe(8 * PPQ);
+    edit({ op: 'setSkill', region: 'r1', curves: { density: points } });
+    await settle();
+    const latest = runs.at(-1)!;
+    expect(latest.input.curves.density?.points).toEqual(points);
+    latest.resolve(output(75));
+    await settle();
+    const stable = region();
+    expect(stable.notes[0]?.pitch).toBe(75);
+    first.reject(new Error('Obsolete error'));
+    second.resolve(output(61));
+    await settle();
+    expect(region()).toEqual(stable);
+    expect(attachment.regions.get('r1')?.error).toBeUndefined();
+  });
+
+  it('keeps a generation error on its region, then recovers after a host rebuild', async () => {
+    const { edit, attachment, runs, place, region, runtime, rebuild } = await setup();
+    place();
+    await settle();
+    runs[0]!.resolve(output(66));
+    await settle();
+    edit({ op: 'setSkill', region: 'r1', seed: 12 });
+    await settle();
+    runs[1]!.reject(new Error('Rule failed'));
+    await settle();
+    expect(attachment.regions.get('r1')?.error).toContain('Rule failed');
+    expect(region().notes[0]?.pitch).toBe(66);
+    const nextBuild = { ...built, code: 'new rule', builtAt: 2 };
+    rebuild(nextBuild);
+    await settle();
+    expect(runtime.setSkill).toHaveBeenCalledWith(nextBuild);
+    runs[2]!.resolve(output(68));
+    await settle();
+    expect(region().notes[0]?.pitch).toBe(68);
+    expect(attachment.regions.get('r1')?.error).toBeUndefined();
+  });
+
+  it('ignores a pending result and future edits and rebuilds after disposal', async () => {
+    const { edit, attachment, runs, place, region, runtime, rebuild } = await setup();
+    place();
+    await settle();
+    attachment.dispose();
+    const registrations = runtime.setSkill.mock.calls.length;
+    runs[0]!.resolve(output(67));
+    edit({ op: 'setSkill', region: 'r1', seed: 2 });
+    rebuild({ ...built, builtAt: 2 });
+    await settle();
+    expect(region().notes).toEqual([]);
+    expect(runs).toHaveLength(1);
+    expect(runtime.setSkill).toHaveBeenCalledTimes(registrations);
+  });
+});
