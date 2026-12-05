@@ -34,6 +34,12 @@ function updateSkillHistory(
   const update = (index: number): boolean => {
     const snapshot = snapshots[index];
     if (!snapshot) return false;
+    // A skill reads the meter to generate beat- and bar-relative notes.
+    if (
+      snapshot.meter.numerator !== current.meter.numerator ||
+      snapshot.meter.denominator !== current.meter.denominator
+    )
+      return false;
     const region = noteRegion(snapshot, regionId);
     if (
       !region ||

@@ -218,6 +218,41 @@ describe('createStore', () => {
     },
   );
 
+  it('restores the matching beat of skill output on undo and redo of a meter change', () => {
+    const store = createStore(demoProject);
+    const region = () => store.project.tracks[1]?.regions[0];
+    const writeBeat = (start: number) =>
+      store.commit({
+        author: { kind: 'skill', region: 'r2' },
+        derived: true,
+        ops: [{ op: 'replaceNotes', region: 'r2', notes: [{ start, length: 120, pitch: 62 }] }],
+      });
+    expect(writeBeat(960).ok).toBe(true);
+    const inFour = region();
+    const sixEight = { numerator: 6, denominator: 8 } as const;
+    expect(
+      store.commit({ author: { kind: 'human' }, ops: [{ op: 'setProject', meter: sixEight }] }).ok,
+    ).toBe(true);
+    // A delayed generation can arrive after an unrelated edit.
+    expect(store.commit(rename('Alternate take')).ok).toBe(true);
+    expect(writeBeat(480).ok).toBe(true);
+    const inSix = region();
+    expect(inSix).toMatchObject({ notes: [{ start: 480 }] });
+    expect(store.history).toHaveLength(2);
+    expect(store.undo()).toBe(true);
+    expect(store.project.name).toBe(demoProject.name);
+    expect(region()).toEqual(inSix);
+    expect(store.undo()).toBe(true);
+    expect(store.project.meter).toEqual({ numerator: 4, denominator: 4 });
+    expect(region()).toEqual(inFour);
+    expect(store.redo()).toBe(true);
+    expect(store.project.meter).toEqual(sixEight);
+    expect(region()).toEqual(inSix);
+    expect(store.redo()).toBe(true);
+    expect(store.project.name).toBe('Alternate take');
+    expect(region()).toEqual(inSix);
+  });
+
   it('keeps initial generated content in the baseline when there is no preceding edit', () => {
     const store = createStore(demoProject);
     expect(store.commit(generate).ok).toBe(true);
