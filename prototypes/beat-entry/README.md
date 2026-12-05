@@ -93,3 +93,18 @@ cmake --build /tmp/beat-entry-build --config Release --target BeatEntry
 ```
 
 ブラウザと同じDecisions APIをJUCE版で利用するには、同じコンピューターでViteを起動し、実行ファイルに `--local-server` を付けて起動する。通常起動では内蔵の画面から端末のNotorious Kitを読み込む。
+
+## 演奏済みMIDIの検索実験
+
+このブランチでは、手元の「beat」MIDIから1小節の演奏を検索する。キック・バックビートなどの音色と、32分音符単位に丸めた打点で近さを測る。再生には元のMIDIのタイミングとベロシティを使う。ユーザーが入力したアクセントや細かい連打は保持し、近い演奏の打点を二重に鳴らさない。4拍中3拍に入力がある場合は空いている拍を休符として扱う。小節全体に1〜2打しかない場合、その空白だけで休符を確定することはできない。
+
+`beatSequence.shortlist(events, pad, plan)` は近い演奏を最大3件、端末内だけで使うIDとスコアで返す。`beatSequence.audition(events, pad, plan, id)` で各候補を比較できる。`generate(...)[1]` は入力そのもの。十分に近い演奏が見つからない場合の外側候補には従来の生成器を使う。
+
+以下をこのディレクトリで実行すると、同じ入力と16通りのスタイル指定について、実験前の `8a6c014` と比較できる。既定の比較にはスクリプト内で作る16本の合成MIDIを使う。外部APIやダウンロードは不要。
+
+```sh
+node tools/compare-performed-retrieval.cjs
+node tools/compare-performed-retrieval.cjs --audition-dir /tmp/beat-comparison
+```
+
+試聴先には作業ツリー外の未作成ディレクトリを指定する。`original.mid` がユーザー入力、`baseline-left.mid` が以前の左候補、`rank-1.mid` から `rank-3.mid` が検索結果。書き出し条件は120 BPM、9600 PPQ、中央のXYと swing/brush。対象とする手元のライセンス済みMIDIファイルをコマンド末尾に指定することもできる。比較表示ではファイル名を匿名化する。

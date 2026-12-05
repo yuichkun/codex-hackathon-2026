@@ -39,16 +39,7 @@
     for (const id of input.keys()) {
       const importance = cymbals.has(id % 128) ? 0.6 : 1;
       weight += importance;
-      if (pattern instanceof Map) {
-        // Two taps half a sixteenth apart can occupy the same nominal cell. Compare
-        // the neighbouring cells too, so equivalent encodings agree at the boundary.
-        const potential = [-128,0,128].flatMap(delta => pattern.get(id+delta) || []);
-        const hits = input.get(id);
-        for (const e of hits) {
-          const timing = potential.reduce((best, p) => Math.max(best, 1-2*Math.abs(position(e)-position(p))), 0);
-          matches += importance * (0.25 * Number(pattern.has(id)) + 0.75 * timing) / hits.length;
-        }
-      } else if (pattern.has(id)) matches += importance;
+      if (pattern.has(id)) matches += importance;
     }
     for (const id of pattern.keys()) if (!input.has(id)) extra++;
     return matches / weight - 0.13 * extra / Math.max(1, pattern.size);
@@ -59,22 +50,158 @@
       .sort((a, b) => b.score - a.score).map(entry => entry.pattern);
   }
 
-  let lastLibrary, donorGrids = [], lastShape, nearest = [];
-  function rankedTakes(input) {
+  // Both source encodings (e.g. step=7,+.5 and step=8,-.5) represent
+  // the same 32nd. The original offset and velocity stay on the event.
+  const thirtySecond = e => clamp(Math.round(position(e)*2),0,31);
+  const skeleton = events => new Set(events.map(e => cell(thirtySecond(e),e.note)));
+  const quarterBeats = keys => new Set([...keys].map(key => Math.floor(Math.floor(key/128)/8)));
+
+  // All characteristics come from the played bar itself, in sixteenth-note units.
+  // The classifier never receives a MIDI filename, file or source note list.
+  function indexTake(pattern, index) {
+    const cells = grid(pattern.events);
+    const events = [...cells.values()].flat().sort((a,b) => position(a)-position(b) || a.note-b.note);
+    if (!events.length) return null;
+    const keys = skeleton(events);
+    const average = list => list.reduce((sum,value) => sum+value,0) / Math.max(1,list.length);
+    const back = events.filter(e => !cymbals.has(e.note));
+    const clocks = events.filter(e => cymbals.has(e.note) && position(e)%4 >= 1.5 && position(e)%4 <= 3.25);
+    const kicks = events.filter(e => e.note === 36).map(position);
+    const subdivision = n => Math.abs(n/4-Math.round(n/4))*4;
+    const delayed = clocks.map(e => Math.max(0,1-Math.abs(position(e)%4-8/3)*2));
+    const busy = Math.min(1, events.length/22);
+    const offbeat = average(back.map(e => Math.min(1,subdivision(position(e)))));
+    const touch = average(events.map(e => e.velocity)) / 127;
+    const doubles = kicks.slice(1).filter((at,i) => at-kicks[i] >= .3 && at-kicks[i] <= 1.4).length;
+    const roles = {
+      space: 1-busy, pocket: 1-offbeat, swing: average(delayed),
+      broken: offbeat, brush: 1-touch, natural: 1-Math.abs(touch-.64)*2,
+      drive: touch, doubleKick: Math.min(1,doubles/2)
+    };
+    const fingerprint = events.map(e => [e.note,position(e),e.velocity].join('/')).join(',');
+    return {cells,keys,events,busy,touch,roles,span:quarterBeats(keys),
+      id: 'take-'+(index+1), fingerprint};
+  }
+
+  let lastLibrary, libraryTakes = [], lastShape, neighbours = [], lastRequest, lastRank;
+  function rankedTakes(input, x, y, plan) {
     const library = window.beatPerformances?.getPatterns();
+    if (!library?.length) return [];
     if (library !== lastLibrary) {
-      // The import API publishes immutable lists. Reindex only when the collection changes.
       lastLibrary = library;
-      donorGrids = (library || []).filter(p => p.kind === 'beat').map(p => grid(p.events)).filter(cells => cells.size);
+      const seen = new Set();
+      libraryTakes = library.filter(p => p.kind === 'beat').map(indexTake).filter(take => {
+        if (!take || seen.has(take.fingerprint)) return false;
+        seen.add(take.fingerprint);
+        return true;
+      });
       lastShape = null;
     }
-    if (!donorGrids.length) return [];
-    const shape = [...input.values()].flat().map(e => e.note + '/' + position(e)).sort().join(',');
+    const keys = skeleton([...input.values()].flat());
+    const shape = [...keys].sort((a,b) => a-b).join(',');
     if (shape !== lastShape) {
-      nearest = ranked(input, donorGrids);
+      const beats = quarterBeats(keys);
+      const scores = libraryTakes.map(take => {
+        const intrusions = beats.size >= 3 ? [...take.span].filter(b => !beats.has(b)).length : 0;
+        return {take,fit: similarity(keys,take.keys)-.08*intrusions};
+      }).sort((a,b) => b.fit-a.fit || a.take.fingerprint.localeCompare(b.take.fingerprint));
+      // Only plausible neighbours compete on style. A matching skeleton always
+      // wins over an unrelated performance with perfect swing or dynamics.
+      const threshold = Math.max(.28,(scores[0]?.fit ?? 0)-.18);
+      neighbours = scores.filter(choice => choice.fit >= threshold);
+      // Bound continuous XY updates for large imports. Keep both nearest bars
+      // and representatives of each style instead of truncating by file order.
+      if (neighbours.length > 96) {
+        const pool = new Set(neighbours.slice(0,32));
+        for (const style of [...rhythmStyles.keys(),...touchStyles.keys()]) {
+          const ordered = neighbours.slice().sort((a,b) => b.take.roles[style]-a.take.roles[style]);
+          for (const item of ordered.slice(0,8)) pool.add(item);
+        }
+        neighbours = [...pool];
+      }
       lastShape = shape;
+      lastRequest = null;
     }
-    return nearest;
+    if (!neighbours.length) return [];
+    const rhythm = rhythmStyles.has(plan?.rhythm) ? plan.rhythm : x < .35 ? 'space' : x > .65 ? 'swing' : 'pocket';
+    const touch = touchStyles.has(plan?.touch) ? plan.touch : y < .35 ? 'brush' : y > .8 ? 'doubleKick' : y > .65 ? 'drive' : 'natural';
+    const request = [x,y,rhythm,touch].join('/');
+    if (request === lastRequest) return lastRank;
+    const byStyle = neighbours.map(({take,fit}) => ({take,fit, score: fit + .28*take.roles[rhythm]+.28*take.roles[touch]
+      - .09*Math.abs(take.busy-x)-.09*Math.abs(take.touch-y)}))
+      .sort((a,b) => b.score-a.score || a.take.fingerprint.localeCompare(b.take.fingerprint));
+    // A mini-roll with identical onsets but a different file name is a poor
+    // alternate. Prefer a different phrase within the pool of close performances.
+    const chosen = [{...byStyle[0],rankScore:byStyle[0].score}];
+    for (let rank=1; rank<3 && rank<byStyle.length; rank++) {
+      let best, bestScore = -Infinity;
+      for (const candidate of byStyle) {
+        const {take,score} = candidate;
+        if (chosen.some(item => item.take === take)) continue;
+        const overlap = Math.max(...chosen.map(({take: previous}) => {
+          let common = 0;
+          for (const id of take.keys) if (previous.keys.has(id)) common++;
+          return common / (take.keys.size+previous.keys.size-common);
+        }));
+        const adjusted = score-.18*overlap;
+        if (adjusted > bestScore) { best=candidate; bestScore=adjusted; }
+      }
+      chosen.push({...best,rankScore:bestScore});
+    }
+    lastRequest = request;
+    lastRank = chosen;
+    return chosen;
+  }
+
+  function performedPreview(input, take, x, variant) {
+    const authored = [...input.values()].flat();
+    const beats = new Set(authored.map(e => Math.floor(position(e)/4)));
+    const preserved = new Set();
+    const matches = new Map();
+    const pairs = authored.flatMap(mark =>
+      [-128,0,128].flatMap(delta => take.cells.get(cell(mark.step,mark.note)+delta) || [])
+        .map(event => ({mark,event,distance:Math.abs(position(mark)-position(event))})))
+      .filter(pair => thirtySecond(pair.event)===thirtySecond(pair.mark))
+      .sort((a,b) => a.distance-b.distance || position(a.mark)-position(b.mark) ||
+        position(a.event)-position(b.event));
+    for (const {mark,event} of pairs) {
+      if (matches.has(mark) || preserved.has(event)) continue;
+      matches.set(mark,event);
+      preserved.add(event);
+    }
+    const output = [];
+    // A close recorded stroke IS the entered stroke. Consume it once instead of
+    // layering a 4–12 ms copy on top. Existing expressive input wins exactly.
+    for (const mark of authored) {
+      const near = matches.get(mark);
+      const unaccented = (mark.velocity ?? 96) === 96 && !(mark.offset ?? 0);
+      output.push(near && unaccented ? {...near} : {...mark,velocity:mark.velocity ?? 96});
+    }
+    const anchors = output.slice();
+    const principal = new Set([36,38,39].filter(note => authored.filter(e => e.note===note).length >= 2));
+    // A full vacant quarter in a sketch covering three beats is a strong rest
+    // cue. A one- or two-hit seed gives too little evidence to infer a mute.
+    const extras = take.events.filter(e => !preserved.has(e) &&
+      (beats.size < 3 || beats.has(Math.floor(position(e)/4))) &&
+      !(principal.has(e.note) && e.velocity >= 72) &&
+      !anchors.some(a => a.note===e.note && (thirtySecond(a)===thirtySecond(e) || Math.abs(position(a)-position(e)) <= .28)));
+    const budget = Math.max(4,Math.ceil(authored.length*(.55+x+(variant===2 ? .6 : .2))));
+    // Admit cells up to the budget in accent order, retaining flams and velocities.
+    const groups = [...grid(extras).values()].sort((a,b) =>
+      (b[0].velocity-a[0].velocity) || position(a[0])-position(b[0]));
+    let added = 0;
+    for (const group of groups) {
+      if (added + group.length > budget) continue;
+      for (const e of group) {
+        if (occupied(output,e.step,e.note,e.offset ?? 0)) continue;
+        const hands = new Set(output.filter(a => a.note!==36 && a.note!==e.note &&
+          Math.abs(position(a)-position(e)) < .15).map(a => a.note));
+        if (e.note!==36 && hands.size>=2) continue;
+        output.push({...e});
+        added++;
+      }
+    }
+    return sortNotes(output);
   }
 
   const rhythmStyles = new Map([['space', -0.32], ['pocket', -0.07], ['swing', 0.36], ['broken', 0.24]]);
@@ -156,11 +283,11 @@
     return minimum + Math.round(x ** 1.4 * [3,3,5][variant]);
   }
 
-  function optionsFor(role, note, x, motif, donor, input, phrase, broken) {
+  function optionsFor(role, note, x, motif, input, phrase, broken) {
     const options = [];
     const jazz = Math.max(0, x * 2 - 1);
     for (let step=0; step<16; step++) {
-      const id = cell(step,note), phase = step % 4;
+      const phase = step % 4;
       // At the right edge the drums trade displaced accents across the bar. At
       // the left, new downstrokes dominate, leaving the intervening space open.
       const plain = role === 42 ? (phase===0 ? 4 : phase===2 ? 2 : 0)
@@ -170,7 +297,7 @@
       const answer = input.has(cell((step+8)%16,note)) ? 0.4 : 0;
       const fracture = broken && step%4===3 ? 1.8 : 0;
       const score = (1-jazz)*plain + jazz*comp + (motif.has(cell(step,role)) ? 1.1 : 0) +
-        (donor?.has(id) ? 2.25 : 0) + fracture + answer;
+        fracture + answer;
       options.push({step,score});
     }
     return options.sort((a,b)=>b.score-a.score || a.step-b.step);
@@ -183,7 +310,7 @@
     [51,[0,8,4,12]], [42,[4,12]], [38,[4,12,15]]
   ]);
 
-  function addKitAccents(output, authored, donor, backbone, x, touch, variant, amount, jazz) {
+  function addKitAccents(output, authored, backbone, x, touch, variant, amount, jazz) {
     const budget = Math.round((x < 0.3 ? 0 : (0.5 + x) * (variant === 2 ? 2 : 1)) * amount);
     if (!budget) return;
     const options = [];
@@ -193,34 +320,24 @@
       const pairedTom = variant === 2 && x > 0.65 &&
         ((note === 45 && authored.has(50)) || (note === 50 && authored.has(45)));
       for (let step=0; step<16; step++) {
-        const sample = donor?.get(cell(step,note));
         const rank = steps.indexOf(step);
-        if (!inPhrase && !pairedTom && !(sample && variant === 2 && authored.size >= 2)) continue;
-        if (rank < 0 && !sample) continue;
-        const score = (sample ? 6 : 0) + (rank < 0 ? 0 : 3 - rank/2) + (inPhrase ? 1 : 0);
-        options.push({ note, step, sample, score });
+        if ((!inPhrase && !pairedTom) || rank < 0) continue;
+        options.push({note,step,score: 3-rank/2+(inPhrase ? 1 : 0)});
       }
     }
     options.sort((a,b) => b.score-a.score || a.step-b.step || a.note-b.note);
     const used = new Set();
-    for (const { note, step, sample } of options) {
+    for (const {note,step} of options) {
       if (used.size >= budget) break;
       if (used.has(note)) continue;
       const offset = cymbals.has(note) && step%4 === 2 ? jazz*2/3 : 0;
-      const strokes = sample && touch >= .25 && touch <= .75 ? sample :
-        [{ velocity: velocity(note === 39 ? 94 : cymbals.has(note) ? 74 : 83,touch), offset }];
-      for (const stroke of strokes) {
-        const timing = stroke.offset ?? 0;
-        if (occupied(output,step,note,timing)) continue;
-        const oppositeHat = note === 46 ? 42 : note === 42 ? 46 : null;
-        if (oppositeHat && occupied(output,step,oppositeHat,timing)) continue;
-        hit(output,step,note,timing,stroke.velocity,touch);
-        used.add(note);
-      }
+      const before = output.length;
+      hit(output,step,note,offset,velocity(note === 39 ? 94 : cymbals.has(note) ? 74 : 83,touch),touch);
+      if (output.length > before) used.add(note);
     }
   }
 
-  function arrange(output, input, motif, donor, x, touch, variant, amount, broken) {
+  function arrange(output, input, motif, x, touch, variant, amount, broken) {
     const jazz = Math.max(0, 2*x-1);
     const phrase = swingPhrases[variant];
     const authored = new Set([...input.keys()].map(id => id % 128));
@@ -232,20 +349,8 @@
       const existing = new Set(output.filter(e=>e.note===note).map(e=>e.step)).size;
       const wanted = Math.round(additions(role,x,variant,existing) * amount);
       let added = 0;
-      for (const {step} of optionsFor(role,note,x,motif,donor,input,phrase,broken)) {
+      for (const {step} of optionsFor(role,note,x,motif,input,phrase,broken)) {
         if (added >= wanted) break;
-        const id = cell(step,note);
-        const donated = donor?.get(id);
-        // Exact copied dynamics and microtiming in compatible passages. Never
-        // replace a played onset with a nearby recorded stroke.
-        if (donated && jazz < 0.65 && touch >= 0.25 && touch <= 0.75) {
-          const available = donated.filter(e => !occupied(output,e.step,note,e.offset||0));
-          if (available.length) {
-            for (const e of available) hit(output,e.step,note,e.offset||0,e.velocity,touch);
-            added++;
-            continue;
-          }
-        }
         const offset = step%4===2 ? jazz*2/3 : 0;
         // Do not double an explicit straight eighth with its swung interpretation.
         if (occupied(output,step,note,offset) || (offset && occupied(output,step,note))) continue;
@@ -257,7 +362,7 @@
       }
     }
 
-    addKitAccents(output,authored,donor,backbone,x,touch,variant,amount,jazz);
+    addKitAccents(output,authored,backbone,x,touch,variant,amount,jazz);
     if (jazz > 0.5) {
       // A skip before the ride downbeat and a soft snare answer remain distinct
       // from straight source hits, even when the nominal grid is completely full.
@@ -289,23 +394,51 @@
     const input = grid(Array.isArray(events) ? events : []);
     if (!input.size) return [[], [], []];
     const x = unit(direction.density), y = unit(direction.tension);
-    const center = x === 0.5 && y === 0.5;
-    const distance = Math.max(Math.abs(2*x-1),Math.abs(2*y-1));
-    const phrases = ranked(input,motifs), takes = rankedTakes(input);
+    const neutral = x === 0.5 && y === 0.5;
+    const takes = rankedTakes(input,x,y,plan);
     const authored = [...input.values()].flat();
+    const original = sortNotes(authored.map(e => ({...e})));
+    if (takes.length) {
+      // The middle audition is the authored performance. Outer auditions use the
+      // best and contrasting close take; the third ranked take is a backup when
+      // pruning leaves two auditions indistinguishable.
+      const left = performedPreview(input,takes[0].take,x,0);
+      let right = performedPreview(input,(takes[1] || takes[0]).take,x,2);
+      if (takes[2] && JSON.stringify(left) === JSON.stringify(right)) right=performedPreview(input,takes[2].take,x,2);
+      return [left,original,right];
+    }
+    const phrases = ranked(input,motifs);
     return [0,1,2].map(variant => {
-      const faithful = variant===1;
-      const style = faithful ? x : steer(x,rhythmStyles.get(plan?.rhythm) || 0);
-      const touch = faithful ? y : steer(y,touchStyles.get(plan?.touch) || 0);
-      const output = shapeSource(authored,center ? 0.5 : style,touch,variant);
-      if (faithful && center) return sortNotes(output);
-      const donor = takes[variant % (takes.length || 1)];
-      arrange(output,input,phrases[variant],donor,style,touch,variant,faithful ? distance : 1,
-        !faithful && plan?.rhythm==='broken');
-      kickRun(output,touch,variant,!faithful && plan?.touch==='doubleKick');
+      if (variant===1) return original;
+      const style = steer(x,rhythmStyles.get(plan?.rhythm) || 0);
+      const touch = steer(y,touchStyles.get(plan?.touch) || 0);
+      const output = shapeSource(authored,neutral ? 0.5 : style,touch,variant);
+      arrange(output,input,phrases[variant],style,touch,variant,1,plan?.rhythm==='broken');
+      kickRun(output,touch,variant,plan?.touch==='doubleKick');
       return sortNotes(output);
     });
   }
 
-  window.beatSequence = { generate };
+  // Session-local IDs let a local A/B harness inspect the top three without
+  // exposing a source filename or sending performances to Decisions.
+  function shortlist(events, direction = {}, plan = {}) {
+    const input = grid(Array.isArray(events) ? events : []);
+    if (!input.size) return [];
+    return rankedTakes(input,unit(direction.density),unit(direction.tension),plan)
+      .map(({take,fit,score,rankScore}) => ({id:take.id,fit,score:rankScore,
+        styleAdjustment:score-fit, overlapPenalty:score-rankScore,
+        hits:take.events.length, density:take.busy, intensity:take.touch,
+        swing:take.roles.swing, syncopation:take.roles.broken}));
+  }
+
+  function audition(events, direction = {}, plan = {}, id) {
+    const input = grid(Array.isArray(events) ? events : []);
+    if (!input.size) return null;
+    const x = unit(direction.density);
+    const ranked = rankedTakes(input,x,unit(direction.tension),plan);
+    const index = ranked.findIndex(({take}) => take.id===id);
+    return index<0 ? null : performedPreview(input,ranked[index].take,x,index===0 ? 0 : 2);
+  }
+
+  window.beatSequence = {generate, shortlist, audition};
 })();

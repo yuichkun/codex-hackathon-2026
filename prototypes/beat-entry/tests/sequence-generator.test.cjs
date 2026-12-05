@@ -9,6 +9,7 @@ const hit = (step,note,velocity = 96,offset = 0) => ({step,note,velocity,offset}
 const kit = [36,38,42];
 const center = {density:0.5,tension:0.5};
 const time = e => e.step + (e.offset ?? 0);
+const outer = previews => [previews[0],previews[2]];
 const lane = (events,note) => events.filter(e => e.note===note);
 const has = (events,note,at) => lane(events,note).some(e => Math.abs(time(e)-at)<1e-9);
 const mean = values => values.reduce((a,b)=>a+b,0)/values.length;
@@ -37,7 +38,7 @@ test('left progressively reduces dense authored material, with the downbeat and 
   const sparse=generate(source,{density:0,tension:.5});
   const near=generate(source,{density:.3,tension:.5});
   const original=generate(source,center);
-  for(let i=0;i<3;i++){
+  for(const i of [0,2]){
     assert.ok(sparse[i].length<12 && sparse[i].length<near[i].length);
     assert.ok(near[i].length<original[i].length);
     for (const note of kit) assert.ok(lane(sparse[i],note).length<lane(near[i],note).length);
@@ -50,7 +51,7 @@ test('left progressively reduces dense authored material, with the downbeat and 
 test('right creates swung skip beats, syncopated kicks, snare comping and ghosts, and rephrases a straight eighth', () => {
   const source=[...sparse, hit(2,42,85),hit(6,42,91,0.5)];
   const right=generate(source,{density:1,tension:.5});
-  for(const notes of right){
+  for(const notes of outer(right)){
     const hats=lane(notes,42);
     assert.ok(has(hats,42,2+2/3),'authored eighth swings');
     assert.ok(has(hats,42,6.5),'explicit 32nd survives');
@@ -68,7 +69,7 @@ test('vertical movement independently changes attack, sample tone and double-kic
   for (const density of [0,.5,1]) {
     const acoustic=generate(sparse,{density,tension:0});
     const metal=generate(sparse,{density,tension:1});
-    for(let i=0;i<3;i++){
+    for(const i of [0,2]){
       assert.ok(acoustic[i].every(e=>e.tone===0));
       assert.ok(metal[i].every(e=>e.tone===1));
       const downbeat=events=>events.find(e=>e.note===36 && time(e)===0);
@@ -146,14 +147,14 @@ test('all eight TR lanes retain velocities and independent 32nd hits at center; 
   const exact=generate(input,center)[1];
   assert.equal(exact.length,256);
   for(const e of input) assert.ok(exact.some(a=>a.note===e.note && time(a)===time(e) && a.velocity===e.velocity));
-  for(const take of generate(input,{density:0,tension:.25})) {
+  for(const take of outer(generate(input,{density:0,tension:.25}))) {
     assert.ok(take.length<20);
     for(const n of notes) assert.ok(lane(take,n).length>0 && lane(take,n).length<=3);
   }
 });
 
 test('a lean pattern adds no stray claps or tom fills; a written TR fill can descend to the low tom', () => {
-  for(const density of [0,.5,1]) for(const notes of generate([hit(0,36)],{density,tension:.5})) {
+  for(const density of [0,.5,1]) for(const notes of outer(generate([hit(0,36)],{density,tension:.5}))) {
     assert.ok(notes.every(e=>[36,38,42,51].includes(e.note)));
     if(density===1) assert.ok(lane(notes,51).some(e=>e.offset>.5));
   }
