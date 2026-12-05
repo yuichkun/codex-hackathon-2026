@@ -1,0 +1,257 @@
+<!doctype html>
+<!-- A two-track score and transport for exercising the Web Audio stand-in. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Loop study · Web Audio engine</title>
+    <link rel="stylesheet" href="../src/app/tokens.css" />
+    <style>
+      body {
+        background: var(--panel);
+      }
+      main {
+        max-width: 58rem;
+        margin: auto;
+        padding: clamp(1.25rem, 6vw, 5rem) 1.25rem;
+      }
+      header,
+      .controls,
+      .measure {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1rem;
+      }
+      h1 {
+        font-size: clamp(2.25rem, 6vw, 4.25rem);
+        font-weight: 600;
+        letter-spacing: -0.065em;
+        line-height: 1;
+        margin: 0.55rem 0 1.25rem;
+      }
+      h2 {
+        font-size: 1rem;
+        margin: 0;
+      }
+      p {
+        line-height: 1.5;
+      }
+      .meta,
+      .state,
+      .ruler,
+      .position,
+      .result {
+        font-family: var(--mono);
+        font-variant-numeric: tabular-nums;
+      }
+      .meta {
+        font-size: 0.75rem;
+        letter-spacing: 0.05em;
+      }
+      .state {
+        align-self: end;
+        margin-bottom: 1.25rem;
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+      }
+      .state::before {
+        content: '';
+        width: 0.55rem;
+        height: 0.55rem;
+        border-radius: 50%;
+        background: var(--muted);
+      }
+      main[data-playing='true'] .state::before {
+        background: var(--playing);
+      }
+      .studio {
+        background: var(--bg);
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        overflow: hidden;
+      }
+      .controls,
+      .variation,
+      .measure {
+        padding: 1.25rem;
+      }
+      .transport,
+      .variants {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.4rem;
+        align-items: center;
+      }
+      button {
+        min-height: 2.5rem;
+        padding: 0.5rem 1rem;
+        font-weight: 550;
+      }
+      button.primary,
+      button[aria-pressed='true'] {
+        background: var(--fg);
+        color: var(--bg);
+      }
+      button:focus-visible {
+        outline: 2px solid var(--human);
+        outline-offset: 2px;
+      }
+      button:disabled {
+        cursor: default;
+        opacity: 0.5;
+      }
+      .position {
+        font-size: 1.25rem;
+      }
+      .score {
+        display: grid;
+        grid-template-columns: clamp(5.25rem, 18vw, 8rem) minmax(0, 1fr);
+        border-block: 1px solid var(--line);
+      }
+      .labels,
+      .grid {
+        display: grid;
+        grid-template-rows: 2rem 6rem 6rem;
+      }
+      .labels {
+        border-right: 1px solid var(--line);
+      }
+      .labels > span {
+        display: flex;
+        align-items: center;
+        padding-inline: 0.8rem;
+      }
+      .labels > span:first-child {
+        font-family: var(--mono);
+        font-size: 0.75rem;
+      }
+      .ruler,
+      .lane {
+        position: relative;
+        border-bottom: 1px solid var(--line);
+      }
+      .lane:last-of-type {
+        border-bottom: 0;
+      }
+      .ruler {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        font-size: 0.72rem;
+      }
+      .ruler span {
+        width: 50%;
+        padding-left: 0.45rem;
+      }
+      .grid {
+        position: relative;
+        background-image: linear-gradient(to right, var(--line) 1px, transparent 1px);
+        background-size: 12.5% 100%;
+      }
+      .note {
+        position: absolute;
+        height: 0.45rem;
+        background: var(--fg);
+        border-radius: 2px;
+      }
+      #chord .note {
+        opacity: 0.55;
+      }
+      .cursor {
+        position: absolute;
+        inset-block: 0;
+        width: 2px;
+        background: var(--muted);
+        pointer-events: none;
+      }
+      main[data-playing='true'] .cursor {
+        background: var(--playing);
+      }
+      .variation {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.8rem;
+      }
+      .variation p {
+        margin: 0.3rem 0 0;
+      }
+      .measure {
+        padding-inline: 0;
+        justify-content: flex-start;
+      }
+      .result {
+        font-size: 0.8rem;
+      }
+      #error {
+        color: var(--warning);
+      }
+      @media (max-width: 30rem) {
+        .controls,
+        .variation {
+          padding: 0.8rem;
+        }
+        button {
+          padding-inline: 0.7rem;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main id="studio">
+      <header>
+        <div>
+          <div class="meta">WEB AUDIO ENGINE</div>
+          <h1>Loop study</h1>
+        </div>
+        <span id="state" class="state" role="status">Stopped</span>
+      </header>
+      <section class="studio" aria-label="Two-bar loop">
+        <div class="controls">
+          <div class="transport">
+            <button type="button" id="play" class="primary">Play</button>
+            <button type="button" id="stop" disabled>Stop</button>
+            <button type="button" id="seek">Seek to bar 2</button>
+          </div>
+          <span class="position" id="position" aria-label="Position in bars, beats and ticks"
+            >1.1.0</span
+          >
+        </div>
+        <div
+          class="score"
+          role="img"
+          id="score"
+          aria-label="Two-bar score with a melody above a sustained chord"
+        >
+          <div class="labels"><span>4/4 · 96 BPM</span><span>Melody</span><span>Chord</span></div>
+          <div class="grid">
+            <div class="ruler"><span>Bar 1</span><span>Bar 2</span></div>
+            <div class="lane" id="melody"></div>
+            <div class="lane" id="chord"></div>
+            <span class="cursor" id="cursor"></span>
+          </div>
+        </div>
+        <div class="variation">
+          <div>
+            <h2>Melody variation</h2>
+            <p>Switch during playback. Listen for the chord underneath.</p>
+          </div>
+          <div class="variants" role="group" aria-label="Melody variation">
+            <button type="button" id="rise" aria-pressed="true">Rising</button>
+            <button type="button" id="fall" aria-pressed="false">Falling</button>
+          </div>
+        </div>
+      </section>
+      <div class="measure">
+        <button type="button" id="render">Measure loop</button>
+        <span class="result" id="result" role="status"></span>
+      </div>
+      <p id="error" role="alert"></p>
+    </main>
+    <script type="module" src="./fake-engine.ts"></script>
+  </body>
+</html>
