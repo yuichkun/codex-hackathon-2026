@@ -49,6 +49,12 @@ xcode-select -p && cmake --version && ninja --version
 
 足りないものは、Xcodeのコマンドラインツール（`xcode-select --install`）と、Homebrewの `brew install cmake ninja` で入れる。
 
+ビルドして `engine/dist/` に置く。エンジンのソースを変えたら、これを走らせて `engine/dist/` も一緒にコミットする。
+
+```bash
+engine/build.sh
+```
+
 ## VST
 
 入っているVST3の一覧を見る。

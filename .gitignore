@@ -1,6 +1,6 @@
 node_modules/
-dist/
-dist-host/
+/dist/
+/dist-host/
 engine/build/
 .DS_Store
 *.log
