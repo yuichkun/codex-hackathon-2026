@@ -220,6 +220,50 @@ describe('attached skills', () => {
     expect(attachment.regions.get('r1')?.error).toBeUndefined();
   });
 
+  it('restores the error for a failed seed on undo and the successful notes on redo', async () => {
+    const { store, edit, runtime, attachment, region } = await setup();
+    vi.spyOn(runtime, 'run').mockImplementation(async (_name, input) => {
+      if (input.seed === 5) throw new Error('Seed 5 failed');
+      return output(72);
+    });
+    edit({ op: 'placeSkill', track: 't1', skill: 'pulse', start: 0, length: 4 * PPQ, seed: 5 });
+    await settle();
+    expect(attachment.regions.get('r1')?.error).toBe('Seed 5 failed');
+
+    edit({ op: 'setSkill', region: 'r1', seed: 6 });
+    await settle();
+    expect(attachment.regions.get('r1')?.error).toBeUndefined();
+    const notes = region().notes;
+    expect(notes).toHaveLength(1);
+    expect(notes[0]?.pitch).toBe(72);
+
+    expect(store.undo()).toBe(true);
+    await settle();
+    expect(region().source).toMatchObject({ kind: 'skill', seed: 5 });
+    expect(attachment.regions.get('r1')?.error).toBe('Seed 5 failed');
+    expect(store.redo()).toBe(true);
+    await settle();
+    expect(region().source).toMatchObject({ kind: 'skill', seed: 6 });
+    expect(attachment.regions.get('r1')?.error).toBeUndefined();
+    expect(region().notes).toEqual(notes);
+  });
+
+  it('keeps failures for different tempos separate when the skill source is unchanged', async () => {
+    const { store, edit, runs, attachment, place } = await setup();
+    place();
+    runs[0]!.reject(new Error('First tempo failed'));
+    await settle();
+    edit({ op: 'setProject', tempoBpm: store.project.tempoBpm + 10 });
+    runs[1]!.reject(new Error('Second tempo failed'));
+    await settle();
+
+    expect(store.undo()).toBe(true);
+    expect(attachment.regions.get('r1')?.error).toBe('First tempo failed');
+    expect(store.redo()).toBe(true);
+    expect(attachment.regions.get('r1')?.error).toBe('Second tempo failed');
+    expect(runs).toHaveLength(2);
+  });
+
   it('ignores a pending result and future edits and rebuilds after disposal', async () => {
     const { edit, attachment, runs, place, region, runtime, rebuild } = await setup();
     place();

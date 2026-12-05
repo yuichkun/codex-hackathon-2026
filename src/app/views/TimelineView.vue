@@ -58,9 +58,14 @@ function edit(label: string, ops: Op[], gesture?: string) {
   emit('transaction', { author: { kind: 'human' }, label, ops, ...(gesture ? { gesture } : {}) });
 }
 
-function selectRegion(region: string, track: string) {
+function selectTrack(track: string, region: string | null = null) {
   emit('session', {
-    selection: { ...props.session.selection, tracks: [track], regions: [region], notes: [] },
+    selection: {
+      ...props.session.selection,
+      tracks: [track],
+      regions: region ? [region] : [],
+      notes: [],
+    },
     focusedRegion: region,
   });
 }
@@ -151,7 +156,7 @@ function capture(event: PointerEvent) {
 
 function beginRegion(event: PointerEvent, mode: RegionDrag['mode'], track: Track, region: Region) {
   if (drag || event.button !== 0) return;
-  selectRegion(region.id, track.id);
+  selectTrack(track.id, region.id);
   drag = {
     ...capture(event),
     kind: 'region',
@@ -206,7 +211,7 @@ function updateDrag(event: PointerEvent) {
     (target && viewport.value?.contains(target) && target.dataset.timelineRow) || drag.lastTrack;
   const start = snapBeat(drag.start + delta, beat.value);
   if (start === drag.lastTime && track === drag.lastTrack) return;
-  if (track !== drag.lastTrack) selectRegion(drag.region, track);
+  if (track !== drag.lastTrack) selectTrack(track, drag.region);
   drag.lastTrack = track;
   drag.lastTime = start;
   edit('Move region', [{ op: 'setRegion', region: drag.region, start, track }], drag.gesture);
@@ -316,9 +321,11 @@ function finishDrag(event: PointerEvent) {
           v-for="track in project.tracks"
           :key="track.id"
           :track="track"
+          :selected="session.selection.tracks.includes(track.id)"
           :pixels-per-tick="scale"
           :width="width"
           @transaction="emit('transaction', $event)"
+          @select="selectTrack(track.id)"
           @add-region="addRegion(track, $event)"
         >
           <RegionClip
@@ -328,7 +335,7 @@ function finishDrag(event: PointerEvent) {
             :selected="session.selection.regions.includes(region.id)"
             :pixels-per-tick="scale"
             @begin="(event, mode) => beginRegion(event, mode, track, region)"
-            @select="selectRegion(region.id, track.id)"
+            @select="selectTrack(track.id, region.id)"
           />
         </AutomationTrack>
         <div class="time-overlay">

@@ -3,8 +3,8 @@
 import type { Transaction } from '../../../core/ops.ts';
 import type { Track } from '../../../core/schema.ts';
 
-const props = defineProps<{ track: Track }>();
-const emit = defineEmits<{ transaction: [tx: Transaction] }>();
+const props = defineProps<{ track: Track; selected: boolean }>();
+const emit = defineEmits<{ transaction: [tx: Transaction]; select: [] }>();
 let volumeGesture: string | undefined;
 
 function toggle(control: 'mute' | 'solo') {
@@ -39,7 +39,15 @@ function setVolume(event: Event) {
 <template>
   <div class="track-strip">
     <div class="track-controls">
-      <strong class="track-name" :title="track.name">{{ track.name }}</strong>
+      <button
+        type="button"
+        class="track-name"
+        :title="track.name"
+        :aria-pressed="selected"
+        @click="emit('select')"
+      >
+        {{ track.name }}
+      </button>
       <button
         type="button"
         :aria-label="`Mute ${track.name}`"
@@ -103,6 +111,10 @@ function setVolume(event: Event) {
 .track-name {
   flex: 1;
   min-width: 0;
+  padding: 0 4px;
+  text-align: left;
+  font: inherit;
+  font-weight: 650;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

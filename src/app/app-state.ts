@@ -3,7 +3,7 @@
 import { computed, ref, shallowRef, triggerRef } from 'vue';
 import { createAiSession } from '../ai/session.ts';
 import { demoProject } from '../core/fixtures.ts';
-import type { Transaction } from '../core/ops.ts';
+import type { HistoryStep, Transaction } from '../core/ops.ts';
 import {
   emptySession,
   PPQ,
@@ -124,6 +124,10 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
   const auditionTracks = new Map<number, string>();
   let take: ReturnType<typeof createRecording> | undefined;
   let stoppingTake = false;
+  const recordingFocus = new WeakMap<
+    HistoryStep,
+    { created: string; previous: Pick<Session, 'focusedRegion' | 'selection'> }
+  >();
 
   function showError(reason: unknown) {
     if (disposed) return;
@@ -239,6 +243,10 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
       );
     }
     history.value = store.history;
+    if (change.undone && change.step) {
+      const focus = recordingFocus.get(change.step);
+      if (focus && store.session.focusedRegion === focus.created) store.setSession(focus.previous);
+    }
     if (change.undone === true) redoCount.value++;
     else if (change.undone === false) redoCount.value = Math.max(0, redoCount.value - 1);
     else if (!change.step || history.value.at(-1)?.id !== previous.at(-1)?.id) redoCount.value = 0;
@@ -297,6 +305,10 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
     const created = result.created[index];
     const op = tx.ops[index];
     if (created && op?.op === 'addNoteRegion' && op.track === store.session.armedTrack) {
+      // Undo needs a valid editing target only if this take still has focus.
+      const step = store.history.at(-1);
+      const { focusedRegion, selection } = store.session;
+      if (step) recordingFocus.set(step, { created, previous: { focusedRegion, selection } });
       store.setSession({
         focusedRegion: created,
         selection: { ...emptySession().selection, tracks: [op.track], regions: [created] },
