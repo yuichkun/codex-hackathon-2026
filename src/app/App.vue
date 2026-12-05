@@ -1,6 +1,7 @@
 <!-- Hosts the arrangement, transport and focused note editor for the current project. -->
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted } from 'vue';
+import { PPQ } from '../core/schema.ts';
 import { getHost } from '../host/index.ts';
 import { createAppState } from './app-state.ts';
 import PianoRollView from './views/PianoRollView.vue';
@@ -9,6 +10,7 @@ import TransportBar from './views/TransportBar.vue';
 
 const state = createAppState(getHost());
 const { project, session, focusedRegion, history, canUndo, canRedo, engineKind, error } = state;
+const { recordGrid } = state;
 
 function onKeyDown(event: KeyboardEvent) {
   if (event.defaultPrevented || event.isComposing || event.altKey) return;
@@ -34,7 +36,7 @@ function onKeyDown(event: KeyboardEvent) {
   } else if (!command && !event.shiftKey && key === ' ') {
     event.preventDefault();
     if (event.repeat) return;
-    if (session.value.playing) state.stop();
+    if (session.value.playing || session.value.recording) state.stop();
     else state.play();
   }
 }
@@ -68,6 +70,30 @@ onBeforeUnmount(() => {
       />
     </header>
     <main>
+      <div class="record-settings" role="group" aria-label="MIDI recording">
+        <label>
+          MIDI recording track
+          <select
+            :value="session.armedTrack ?? ''"
+            :disabled="session.recording"
+            @change="state.selectRecordTrack(($event.target as HTMLSelectElement).value)"
+          >
+            <option disabled value="">Select track</option>
+            <option v-for="track in project.tracks" :key="track.id" :value="track.id">
+              {{ track.name }}
+            </option>
+          </select>
+        </label>
+        <label>
+          Record snap
+          <select v-model="recordGrid" :disabled="session.recording">
+            <option :value="PPQ">1/4</option>
+            <option :value="PPQ / 2">1/8</option>
+            <option :value="PPQ / 4">1/16</option>
+            <option :value="PPQ / 3">1/8 triplet</option>
+          </select>
+        </label>
+      </div>
       <TimelineView
         :project="project"
         :session="session"
@@ -127,6 +153,16 @@ main {
 }
 main > * {
   min-width: 0;
+}
+.record-settings,
+.record-settings label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.record-settings {
+  gap: 6px 16px;
 }
 .empty-editor {
   margin: 0;
