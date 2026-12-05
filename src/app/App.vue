@@ -18,7 +18,7 @@ import {
   type VoiceState,
 } from '../ai/voice.ts';
 import type { HostVoice } from '../host/api.ts';
-import { PPQ } from '../core/schema.ts';
+import { PPQ, emptyProject } from '../core/schema.ts';
 import type { PluginInfo } from '../engine/protocol.ts';
 import { getHost } from '../host/index.ts';
 import { createAppState } from './app-state.ts';
@@ -34,7 +34,8 @@ import TimelineView from './views/TimelineView.vue';
 import TransportBar from './views/TransportBar.vue';
 import VoiceButton from './views/VoiceButton.vue';
 
-const state = createAppState(getHost());
+// Start empty: the musician adds the first track.
+const state = createAppState(getHost(), undefined, emptyProject());
 const { project, session, focusedRegion, history, canUndo, canRedo, engineKind, error } = state;
 const sampleBrowser = useSampleBrowser(getHost().samples, state.sampleActions, () => session.value);
 const { samples, previewing, error: sampleError } = sampleBrowser;

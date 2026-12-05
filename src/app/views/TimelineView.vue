@@ -1,7 +1,7 @@
 <!-- Displays the project's arrangement and emits edits in musical time.
      The parent owns the project, playback and selection. -->
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { Op, Transaction } from '../../core/ops.ts';
 import type { Loop, Project, Region, Session, Track } from '../../core/schema.ts';
 import { barTicks, beatTicks, formatPosition } from '../../core/time.ts';
@@ -53,6 +53,37 @@ onMounted(() => {
   observer.observe(element);
 });
 onBeforeUnmount(() => observer?.disconnect());
+
+// A trackpad pinch arrives as a wheel event with ctrlKey. Zoom around the time under the pointer.
+function pinch(event: WheelEvent) {
+  if (!event.ctrlKey && !event.metaKey) return;
+  event.preventDefault();
+  const element = viewport.value;
+  const origin = ruler.value?.getBoundingClientRect().left;
+  if (!element || origin === undefined) return;
+  const before = scale.value;
+  const tick = (event.clientX - origin) / before;
+  zoom.value = Math.min(160, Math.max(8, zoom.value * Math.exp(-event.deltaY * 0.01)));
+  const moved = tick * (scale.value - before);
+  void nextTick(() => {
+    element.scrollLeft += moved;
+  });
+}
+
+// Keep the playhead in view: when it leaves the visible part, bring it back near the left.
+watch(
+  () => props.session.playhead,
+  (playhead) => {
+    const element = viewport.value;
+    const time = ruler.value?.getBoundingClientRect();
+    if (!element || !time) return;
+    const view = element.getBoundingClientRect();
+    const gutter = time.left - view.left + element.scrollLeft;
+    const x = time.left + playhead * scale.value;
+    if (x > view.right - 24 || x < view.left + gutter)
+      element.scrollLeft = Math.max(0, playhead * scale.value - (view.width - gutter) * 0.1);
+  },
+);
 
 function edit(label: string, ops: Op[], gesture?: string) {
   emit('transaction', { author: { kind: 'human' }, label, ops, ...(gesture ? { gesture } : {}) });
@@ -236,9 +267,9 @@ function finishDrag(event: PointerEvent) {
         <input
           v-model.number="zoom"
           type="range"
-          min="16"
-          max="80"
-          step="4"
+          min="8"
+          max="160"
+          step="any"
           aria-label="Timeline zoom"
       /></label>
     </header>
@@ -247,6 +278,7 @@ function finishDrag(event: PointerEvent) {
       tabindex="0"
       class="viewport"
       @scroll="scrollLeft = viewport?.scrollLeft ?? 0"
+      @wheel="pinch"
       @keydown.delete="deleteSelection"
       @pointermove="updateDrag"
       @pointerup="finishDrag"

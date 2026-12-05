@@ -24,8 +24,12 @@ import { createPluginControls } from './plugins.ts';
 import { createRecording } from './record.ts';
 import { createSampleActions } from './views/samples/place.ts';
 
-export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine) {
-  const store = createStore(demoProject);
+export function createAppState(
+  host: HostApi,
+  makeFakeEngine = createFakeEngine,
+  initial: Project = demoProject,
+) {
+  const store = createStore(initial);
   const project = shallowRef(store.project);
   const session = shallowRef(store.session);
   const history = shallowRef(store.history);
