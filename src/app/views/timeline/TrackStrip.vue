@@ -84,6 +84,7 @@ function setVolume(event: Event) {
 <style scoped>
 .track-strip {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-content: center;
   gap: 8px;
   min-width: 0;

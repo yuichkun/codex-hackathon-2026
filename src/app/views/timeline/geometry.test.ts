@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vite-plus/test';
 import { demoProject } from '../../../core/fixtures.ts';
 import { emptyProject, PPQ } from '../../../core/schema.ts';
 import { barTicks } from '../../../core/time.ts';
-import { loopFromDrag, snapBeat, timelineBars } from './geometry.ts';
+import { loopFromDrag, resizedRegionLength, snapBeat, timelineBars } from './geometry.ts';
 
 describe('timeline geometry', () => {
   const beat = PPQ / 2;
@@ -13,6 +13,13 @@ describe('timeline geometry', () => {
     expect(snapBeat(-beat, beat)).toBe(0);
     expect(snapBeat(1.49 * beat, beat)).toBe(beat);
     expect(snapBeat(1.5 * beat, beat)).toBe(2 * beat);
+  });
+
+  it('snaps the right edge of an off-grid region and keeps at least one beat', () => {
+    expect(resizedRegionLength(480, 1920, PPQ)).toBe(1440);
+    expect(resizedRegionLength(480, 3000, PPQ)).toBe(2400);
+    expect(resizedRegionLength(480, 0, PPQ)).toBe(1440);
+    expect(resizedRegionLength(beat, 0, beat)).toBe(beat);
   });
 
   it('covers the last region, loop end and the bar containing the playhead', () => {

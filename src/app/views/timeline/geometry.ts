@@ -6,6 +6,11 @@ export function snapBeat(ticks: number, beat: number): number {
   return Math.max(0, Math.round(ticks / beat) * beat);
 }
 
+export function resizedRegionLength(start: number, end: number, beat: number): number {
+  const earliestEnd = Math.ceil((start + beat) / beat) * beat;
+  return Math.max(earliestEnd, snapBeat(end, beat)) - start;
+}
+
 export function timelineBars(project: Project, playhead: number): number {
   const bar = barTicks(project.meter);
   let end = project.loop.start + project.loop.length;

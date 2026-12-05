@@ -7,7 +7,7 @@ import type { Loop, Project, Region, Session, Track } from '../../core/schema.ts
 import { barTicks, beatTicks, formatPosition } from '../../core/time.ts';
 import RegionClip from './timeline/RegionClip.vue';
 import TrackStrip from './timeline/TrackStrip.vue';
-import { loopFromDrag, snapBeat, timelineBars } from './timeline/geometry.ts';
+import { loopFromDrag, resizedRegionLength, snapBeat, timelineBars } from './timeline/geometry.ts';
 
 const props = defineProps<{ project: Project; session: Session }>();
 const emit = defineEmits<{
@@ -186,7 +186,7 @@ function updateDrag(event: PointerEvent) {
   }
   const delta = here - drag.anchor;
   if (drag.mode === 'resize') {
-    const length = Math.max(beat.value, snapBeat(drag.length + delta, beat.value));
+    const length = resizedRegionLength(drag.start, drag.start + drag.length + delta, beat.value);
     if (length === drag.lastTime) return;
     drag.lastTime = length;
     edit('Resize region', [{ op: 'setRegion', region: drag.region, length }], drag.gesture);
@@ -236,7 +236,6 @@ function finishDrag(event: PointerEvent) {
       class="viewport"
       @scroll="scrollLeft = viewport?.scrollLeft ?? 0"
       @keydown.delete="deleteSelection"
-      @keydown.backspace="deleteSelection"
       @pointermove="updateDrag"
       @pointerup="finishDrag"
       @pointercancel="finishDrag"
