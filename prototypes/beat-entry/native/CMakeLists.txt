@@ -8,7 +8,22 @@ FetchContent_Declare(JUCE
     URL_HASH SHA256=313d076c2398157555077215fc875b59c3dde5be61606a6882816027246fbcb3)
 FetchContent_MakeAvailable(JUCE)
 
-juce_add_binary_data(BeatEntryPage SOURCES ../index.html)
+juce_add_binary_data(BeatEntryPage SOURCES
+    ../index.html
+    ../app.js
+    ../rhythm.js
+    ../timeline.js
+    ../candidates.js
+    ../inpaint.js
+    ../transport.js
+    ../timeline.css
+    ../candidates.css
+    ../inpaint.css
+    ../audio/drums.js
+    ../audio/midi-input.js
+    ../audio/kick.wav
+    ../audio/snare.wav
+    ../audio/hat.wav)
 juce_add_gui_app(BeatEntry
     PRODUCT_NAME BeatEntry
     BUNDLE_ID org.codexhackathon.beatentry

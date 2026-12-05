@@ -2,6 +2,7 @@
   "name": "beat-entry-prototype",
   "private": true,
   "scripts": {
+    "test": "node --test",
     "dev": "vite --host 127.0.0.1 --port 3000 --strictPort"
   },
   "devDependencies": {

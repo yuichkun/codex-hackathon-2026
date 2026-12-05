@@ -21,23 +21,16 @@
       .ruler > i { position: relative; height: 6px; border-left: 1px solid #8c8c88;
         background: repeating-linear-gradient(to right, transparent 0 calc(25% - 1px), #c8c8c5 calc(25% - 1px) 25%) bottom left / 100% 4px no-repeat; }
       .ruler > i::before { content: ""; position: absolute; left: -1px; bottom: 0; width: 1px; height: 13px; background: #777773; }
-      .ruler > i:first-child, .lane button:first-child { border-left: 0; }
-      .lane button { position: relative; height: clamp(96px, 15vh, 148px); border-left: 1px solid #d5d5d2;
-        background: repeating-linear-gradient(to right, transparent 0 calc(25% - 1px), #f3f3f1 calc(25% - 1px) 25%); }
-      .lane button::before { content: ""; position: absolute; inset: 9px 3px; border: 1px dashed #b9b9b5; border-radius: 4px; opacity: 0; }
-      .lane button::after { content: ""; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 14px; height: 14px;
-        background: linear-gradient(currentColor, currentColor) center / 12px 1px no-repeat, linear-gradient(currentColor, currentColor) center / 1px 12px no-repeat; opacity: 0; }
-      .lane .hint::before, .lane .hint::after, .lane button:focus-visible::before, .lane button:focus-visible::after { opacity: 1; }
-      @media (hover: hover) {
-        .lane button:hover::before, .lane button:hover::after { opacity: 1; }
-        .lane:has(button:hover) .hint:not(:hover)::before, .lane:has(button:hover) .hint:not(:hover)::after { opacity: 0; }
-      }
-      .lane button.region::before { opacity: 1; border: 1px solid #373735; border-top: 6px solid #373735; background: #dededb; }
-      .lane button.region::after { content: none; }
-      .lane button.region:focus-visible::before { background: #d2d2ce; }
+      .ruler > i:first-child { border-left: 0; }
       dialog { width: min(1000px, calc(100% - 28px)); max-width: none; padding: 0; color: var(--ink); box-shadow: 0 14px 56px #0002; }
       dialog::backdrop { background: rgb(28 28 27 / 20%); }
       .editor-bar { display: flex; justify-content: space-between; align-items: center; min-height: 44px; background: white; border-bottom: 1px solid var(--line); }
+      .confirm { display: inline-flex; align-items: center; justify-content: center; gap: 5px; margin-left: auto;
+        min-width: 54px; min-height: 32px; padding: 0 10px; border: 1px solid var(--ink); border-radius: 4px; }
+      .confirm:disabled { color: #888; border-color: var(--line); cursor: default; }
+      .confirm.confirmed { background: var(--ink); border-color: var(--ink); color: white; }
+      .confirm.confirmed::before { content: ""; width: 8px; height: 4px; margin-top: -3px;
+        border: solid currentColor; border-width: 0 0 2px 2px; transform: rotate(-45deg); }
       .close { width: 46px; height: 44px; position: relative; }
       .close::before, .close::after { content: ""; position: absolute; top: 50%; left: 50%; width: 14px; height: 1px; background: currentColor; transform: translate(-50%, -50%) rotate(45deg); }
       .close::after { transform: translate(-50%, -50%) rotate(-45deg); }
@@ -137,21 +130,49 @@
         box-shadow: 0 0 0 1px #858585;
         transform: translate(-50%, -50%);
       }
+      [hidden] { display: none !important; }
+      dialog { max-height: calc(100dvh - 12px); overflow-y: auto; }
+      .timeline { position: relative; }
+      .song-play { position: absolute; top: 0; left: 0; z-index: 2; width: 30px; height: 30px;
+        display: grid; place-content: center; background: #f5f5f3; }
+      .song-play::before { content: ""; width: 0; height: 0; border: solid transparent;
+        border-width: 5px 0 5px 8px; border-left-color: currentColor; }
+      .song-play[aria-pressed=true]::before { width: 9px; height: 9px; background: currentColor; border: 0; }
+      .song-head { position: absolute; top: 0; bottom: 0; width: 1px; z-index: 3; background: #242424; pointer-events: none; }
+      .edit-toggle { font: 500 13px system-ui, sans-serif; padding: 0 7px; height: 36px; }
+      .edit-toggle[aria-pressed=true] { text-decoration: underline; text-underline-offset: 3px; }
+      .editor-bar .edit-toggle:first-of-type { margin-left: auto; }
     </style>
+    <link rel="stylesheet" href="./timeline.css">
+    <link rel="stylesheet" href="./candidates.css">
+    <link rel="stylesheet" href="./inpaint.css">
+    <script defer src="./audio/drums.js"></script>
+    <script defer src="./audio/midi-input.js"></script>
+    <script defer src="./rhythm.js"></script>
+    <script defer src="./transport.js"></script>
+    <script defer src="./timeline.js"></script>
+    <script defer src="./candidates.js"></script>
+    <script defer src="./inpaint.js"></script>
+    <script defer src="./app.js"></script>
   </head>
   <body>
     <main id="beat-entry">
       <section class="timeline" aria-label="タイムライン">
+        <button class="song-play" type="button" aria-label="タイムラインを再生" aria-pressed="false" hidden></button>
+        <span class="song-head" aria-hidden="true" hidden></span>
         <div class="ruler" aria-hidden="true"></div>
         <div class="lane" role="group" aria-label="リージョン"></div>
       </section>
       <dialog aria-label="リズム生成">
+        <div class="candidate-strip" hidden></div>
         <div class="editor-bar">
           <div class="color-palette" role="group" aria-label="丸の色">
             <button type="button" data-color="red" aria-label="赤" aria-pressed="false"></button>
             <button type="button" data-color="blue" aria-label="青" aria-pressed="false"></button>
             <button type="button" data-color="yellow" aria-label="黄" aria-pressed="false"></button>
           </div>
+          <button class="confirm" type="button" disabled>決定</button>
+          <button type="button" class="edit-toggle" aria-pressed="false" hidden>Edit</button>
           <button class="close" type="button" aria-label="タイムラインに戻る"></button>
         </div>
         <div class="editor-panes">
@@ -172,10 +193,11 @@
             </div>
           </section>
         </div>
+        <section class="inpaint-host" aria-label="ビート編集" hidden></section>
       </dialog>
     </main>
     <script>
-      function setupBrush(palette, surface) {
+      function setupBrush(palette, surface, onChange) {
         const marks = surface.querySelector('.marks');
         const ghost = surface.querySelector('.brush-ghost');
         const buttons = [...palette.querySelectorAll('button[data-color]')];
@@ -202,6 +224,7 @@
           const mark = { color, x: point.x, y: point.y };
           region.marks.push(mark);
           drawMark(mark);
+          onChange();
         }
 
         function showCursor(point) {
@@ -334,7 +357,7 @@
         };
       }
 
-      function setupDirectionPad(pane) {
+      function setupDirectionPad(pane, onChange) {
         const pad = pane.querySelector(".direction-pad");
         const area = pane.querySelector(".direction-area");
         const guide = pane.querySelector(".direction-guide line");
@@ -357,6 +380,7 @@
           region.direction.density = Math.max(0, Math.min(1, density));
           region.direction.tension = Math.max(0, Math.min(1, tension));
           draw();
+          onChange();
         }
 
         function updateFromPointer(event) {
@@ -431,51 +455,6 @@
         };
       }
 
-      const ruler = document.querySelector('.ruler');
-      const lane = document.querySelector('.lane');
-      const editor = document.querySelector('dialog');
-      const closeButton = editor.querySelector('.close');
-      const regions = new Map();
-      const brush = setupBrush(editor.querySelector('.color-palette'), editor.querySelector('.image-pane'));
-      const directionPad = setupDirectionPad(editor.querySelector('.direction-pane'));
-      let activeSlot;
-
-      function renderSlot(button, slot) {
-        const occupied = regions.has(slot);
-        button.classList.toggle('region', occupied);
-        button.classList.toggle('hint', slot === 0 && !occupied);
-        button.setAttribute('aria-label', (slot + 1) + '小節目に' + (occupied ? 'あるリージョンを開く' : '空のリージョンを作る'));
-        if (occupied) button.setAttribute('aria-haspopup', 'dialog');
-      }
-
-      for (let slot = 0; slot < 8; slot++) {
-        ruler.append(document.createElement('i'));
-        const button = document.createElement('button');
-        button.type = 'button';
-        renderSlot(button, slot);
-        button.addEventListener('click', () => {
-          if (regions.has(slot)) {
-            activeSlot = button;
-            const region = regions.get(slot);
-            editor.showModal();
-            brush.open(region);
-            directionPad.open(region);
-          } else {
-            regions.set(slot, {
-              marks: [],
-              direction: { density: 0.5, tension: 0.5 }
-            });
-            renderSlot(button, slot);
-          }
-        });
-        lane.append(button);
-      }
-      closeButton.addEventListener('click', () => editor.close());
-      editor.addEventListener('close', () => {
-        brush.close();
-        directionPad.close();
-        activeSlot?.focus();
-      });
     </script>
   </body>
 </html>

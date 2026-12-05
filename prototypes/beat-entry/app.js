@@ -1,0 +1,210 @@
+(() => {
+  'use strict';
+
+  const regions = new Map();
+  const editor = document.querySelector('dialog');
+  const sketch = editor.querySelector('.editor-panes');
+  const palette = editor.querySelector('.color-palette');
+  const editButton = editor.querySelector('.edit-toggle');
+  const confirm = editor.querySelector('.confirm');
+  const songPlay = document.querySelector('.song-play');
+  const songHead = document.querySelector('.song-head');
+  const transport = window.beatTransport;
+  const rhythm = window.beatRhythm;
+  let activeSlot = null;
+  let editMode = false;
+  let redraw = null;
+
+  const brush = setupBrush(palette, editor.querySelector('.image-pane'), sketchChanged);
+  const pad = setupDirectionPad(editor.querySelector('.direction-pane'), directionChanged);
+  const previews = setupCandidates(editor.querySelector('.candidate-strip'), { onApply: applyPreview, transport });
+  const edit = setupInpaint(editor.querySelector('.inpaint-host'), { onRegenerate: repaint, onChangeNote: toggleNote, transport });
+
+  const ruler = document.querySelector('.ruler');
+  for (let slot = 0; slot < 8; slot++) ruler.append(document.createElement('i'));
+  const timeline = setupTimeline(document.querySelector('.lane'), regions, {
+    transport,
+    createRegion: () => ({ bars: 1, marks: [], direction: { density: 0.5, tension: 0.5 },
+      events: [], confirmed: null, mapping: {}, candidates: [], chosen: null, applied: false, paintSeed: 0 }),
+    openRegion,
+    onLengthChange(slot, length) {
+      const region = regions.get(slot);
+      region.events = rhythm.extend(region.events, region.bars, length, region.direction);
+      region.bars = length;
+      refreshSong();
+    }
+  });
+
+  function current() { return regions.get(activeSlot); }
+  function sketchIsConfirmed(region) { return region.confirmed?.marks.length === region.marks.length; }
+
+  function refreshConfirm() {
+    const region = current();
+    const saved = region.confirmed;
+    const clean = sketchIsConfirmed(region) && saved.direction.density === region.direction.density
+      && saved.direction.tension === region.direction.tension;
+    confirm.disabled = !region.marks.length || clean;
+    confirm.classList.toggle('confirmed', clean);
+    confirm.setAttribute('aria-label', clean ? '決定済み' : '決定');
+  }
+
+  function sketchChanged() {
+    refreshConfirm();
+    previews.hide();
+  }
+
+  function directionChanged() {
+    refreshConfirm();
+    if (redraw !== null || !sketchIsConfirmed(current())) return;
+    redraw = requestAnimationFrame(() => {
+      redraw = null;
+      if (editor.open && !editMode && current() && sketchIsConfirmed(current())) updateCandidates();
+    });
+  }
+
+  function updateCandidates() {
+    const region = current();
+    region.candidates = rhythm.generate(region.confirmed.marks, region.direction, region.mapping);
+    const chosen = region.chosen;
+    const choiceMatches = chosen !== null && sameBar(region.events, region.candidates[chosen]);
+    previews.show(region.candidates, choiceMatches ? chosen : null);
+  }
+
+  function sameBar(events, candidate) {
+    const first = events.filter(event => event.step < 16);
+    return first.length === candidate.length && first.every((event, index) => {
+      const other = candidate[index];
+      return event.note === other.note && event.step === other.step && event.velocity === other.velocity;
+    });
+  }
+
+  confirm.addEventListener('click', () => {
+    const region = current();
+    if (!region || !editor.open || confirm.disabled) return;
+    // Unlock from the gesture before notifying synchronous MIDI consumers.
+    window.beatDrums.enableAudio().catch(error => console.warn('Drum audio unavailable', error));
+    region.confirmed = Object.freeze({
+      slot: activeSlot,
+      marks: Object.freeze(region.marks.map(mark => Object.freeze({ ...mark }))),
+      direction: Object.freeze({ ...region.direction })
+    });
+    region.mapping = rhythm.infer(region.confirmed.marks);
+    refreshConfirm();
+    updateCandidates();
+    editor.dispatchEvent(new CustomEvent('beat-entry:confirm', { bubbles: true, detail: region.confirmed }));
+  });
+
+  function applyPreview(index) {
+    const region = current();
+    const firstBar = region.candidates[index].map(event => ({ ...event }));
+    region.events = [...firstBar, ...region.events.filter(event => event.step >= 16)];
+    region.chosen = index;
+    region.applied = true;
+    timeline.render();
+    refreshSong();
+    editor.close();
+  }
+
+  function finishNoteEdit(region) {
+    region.chosen = null;
+    timeline.render();
+    refreshSong();
+    return region;
+  }
+
+  function repaint(selection) {
+    const region = current();
+    region.events = rhythm.inpaint(region.events, selection, region.direction, ++region.paintSeed);
+    return finishNoteEdit(region);
+  }
+
+  function toggleNote(step, note) {
+    const region = current();
+    const existing = region.events.findIndex(event => event.step === step && event.note === note);
+    if (existing >= 0) {
+      region.events.splice(existing, 1);
+    } else {
+      region.events.push({ step, note, velocity: 96 });
+      region.events.sort((left, right) => left.step - right.step || left.note - right.note);
+    }
+    return finishNoteEdit(region);
+  }
+
+  function setMode(editing) {
+    const region = current();
+    editMode = editing;
+    editButton.hidden = !region.applied;
+    editButton.setAttribute('aria-pressed', String(editing));
+    sketch.hidden = palette.hidden = confirm.hidden = editing;
+    if (editing) {
+      previews.hide();
+      edit.show(region);
+    } else {
+      edit.hide();
+      refreshConfirm();
+      if (sketchIsConfirmed(region)) updateCandidates();
+      else previews.hide();
+    }
+  }
+
+  function openRegion(slot) {
+    transport.stop();
+    activeSlot = slot;
+    const region = current();
+    editor.showModal();
+    brush.open(region);
+    pad.open(region);
+    setMode(false);
+  }
+
+  editButton.addEventListener('click', () => setMode(!editMode));
+  editor.querySelector('.close').addEventListener('click', () => editor.close());
+  editor.addEventListener('close', () => {
+    if (redraw !== null) cancelAnimationFrame(redraw);
+    redraw = null;
+    brush.close();
+    pad.close();
+    previews.hide();
+    edit.hide();
+    timeline.focusSlot(activeSlot);
+    activeSlot = null;
+    editMode = false;
+  });
+
+  function arrangement() {
+    const events = [];
+    let length = 0;
+    for (const [slot, region] of regions) {
+      if (!region.applied) continue;
+      length = Math.max(length, (slot + region.bars) * 16);
+      for (const event of region.events) events.push({ ...event, step: slot * 16 + event.step });
+    }
+    return { events, length };
+  }
+  function refreshSong() {
+    const { events, length } = arrangement();
+    songPlay.hidden = !events.length;
+    if (!transport.isPlaying('arrangement')) return;
+    if (events.length) transport.update('arrangement', events, length);
+    else transport.stop('arrangement');
+  }
+  function showSongPlaying(playing) {
+    songPlay.setAttribute('aria-pressed', String(playing));
+    songPlay.setAttribute('aria-label', playing ? 'タイムラインを停止' : 'タイムラインを再生');
+    songHead.hidden = !playing;
+  }
+  songPlay.addEventListener('click', async () => {
+    if (transport.isPlaying('arrangement')) return transport.stop('arrangement');
+    const { events, length } = arrangement();
+    if (!events.length) return;
+    showSongPlaying(true);
+    try {
+      await transport.play('arrangement', events, length, step => {
+        songHead.style.left = (100 * step / 128) + '%';
+      }, () => showSongPlaying(false));
+    } catch (error) {
+      showSongPlaying(false);
+      console.warn('Timeline playback failed', error);
+    }
+  });
+})();

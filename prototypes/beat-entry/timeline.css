@@ -1,0 +1,108 @@
+/* Regions and empty cells share the ruler's eight-column grid. */
+.lane {
+  position: relative;
+  height: clamp(96px, 15vh, 148px);
+  isolation: isolate;
+  background: repeating-linear-gradient(to right, transparent 0 calc(3.125% - 1px), #f3f3f1 calc(3.125% - 1px) 3.125%),
+              repeating-linear-gradient(to right, transparent 0 calc(12.5% - 1px), #d5d5d2 calc(12.5% - 1px) 12.5%);
+}
+.arr-empty, .arr-clip {
+  grid-row: 1;
+  min-width: 0;
+  position: relative;
+  margin: 8px 2px;
+  border-radius: 4px;
+}
+.arr-empty::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 1px dashed #aaa;
+  border-radius: inherit;
+  opacity: 0;
+}
+.arr-empty::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(currentColor, currentColor) center / 12px 1px no-repeat,
+              linear-gradient(currentColor, currentColor) center / 1px 12px no-repeat;
+  opacity: 0;
+}
+.arr-empty.hint::before, .arr-empty.hint::after,
+.arr-empty:focus-visible::before, .arr-empty:focus-visible::after { opacity: 1; }
+@media (hover: hover) {
+  .arr-empty:hover::before, .arr-empty:hover::after { opacity: 1; }
+  .lane:has(.arr-empty:hover) .hint:not(:hover)::before,
+  .lane:has(.arr-empty:hover) .hint:not(:hover)::after { opacity: 0; }
+}
+.arr-clip {
+  container-type: inline-size;
+  box-shadow: inset 0 0 0 1px #373735;
+  background: linear-gradient(to bottom, #373735 0 5px, #dededb 5px);
+  overflow: hidden;
+  z-index: 1;
+}
+.arr-open { position: absolute; inset: 0; width: 100%; border-radius: inherit; }
+.arr-pattern {
+  position: absolute;
+  top: 16%;
+  left: 5%;
+  width: 90%;
+  height: 49%;
+  fill: #373735;
+  pointer-events: none;
+}
+.arr-play {
+  position: absolute;
+  bottom: 2px;
+  left: 2px;
+  width: 30px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 3px;
+}
+.arr-play::before {
+  content: "";
+  width: 0; height: 0;
+  border-top: 5px solid transparent;
+  border-bottom: 5px solid transparent;
+  border-left: 8px solid currentColor;
+}
+.is-playing .arr-play::before { width: 8px; height: 8px; border: 0; background: currentColor; }
+.arr-playhead {
+  display: none;
+  pointer-events: none;
+  position: absolute;
+  top: 5px; bottom: 0;
+  left: var(--playhead, 0%);
+  border-left: 1px solid #4f4f4c;
+}
+.is-playing .arr-playhead { display: block; }
+.arr-resize {
+  position: absolute;
+  right: 0; top: 0; bottom: 0;
+  width: 18px;
+  display: grid;
+  place-items: center;
+  cursor: ew-resize;
+  touch-action: none;
+  user-select: none;
+}
+.arr-resize::before {
+  content: "";
+  width: 4px;
+  height: 18px;
+  border-left: 1px solid #777;
+  border-right: 1px solid #777;
+}
+.arr-resize:focus-visible, .arr-play:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+.arr-clip.resizing { z-index: 2; box-shadow: inset 0 0 0 2px #373735; }
+@container (max-width: 61px) {
+  .arr-play { left: 0; bottom: 0; height: 25px; width: 100%; }
+  .arr-resize { top: auto; bottom: 25px; width: 100%; height: 22px; justify-items: end; padding-right: 4px; }
+  .arr-resize::before { height: 12px; }
+  .has-notes .arr-open { bottom: 47px; }
+  .arr-pattern { top: 9px; height: calc(100% - 12px); }
+}

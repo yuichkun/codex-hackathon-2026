@@ -5,13 +5,44 @@ namespace
 {
 using Browser = juce::WebBrowserComponent;
 
-std::optional<Browser::Resource> loadPage(const juce::String& path)
+std::optional<Browser::Resource> loadResource(const juce::String& path)
 {
-    if (path != "/")
-        return std::nullopt;
+    struct Asset
+    {
+        const char* path;
+        const char* type;
+        const char* data;
+        int size;
+    };
 
-    const auto* begin = reinterpret_cast<const std::byte*>(BinaryData::index_html);
-    return Browser::Resource{{begin, begin + BinaryData::index_htmlSize}, "text/html"};
+    const Asset assets[] = {
+        {"/", "text/html", BinaryData::index_html, BinaryData::index_htmlSize},
+        {"/app.js", "text/javascript", BinaryData::app_js, BinaryData::app_jsSize},
+        {"/rhythm.js", "text/javascript", BinaryData::rhythm_js, BinaryData::rhythm_jsSize},
+        {"/timeline.js", "text/javascript", BinaryData::timeline_js, BinaryData::timeline_jsSize},
+        {"/candidates.js", "text/javascript", BinaryData::candidates_js, BinaryData::candidates_jsSize},
+        {"/inpaint.js", "text/javascript", BinaryData::inpaint_js, BinaryData::inpaint_jsSize},
+        {"/transport.js", "text/javascript", BinaryData::transport_js, BinaryData::transport_jsSize},
+        {"/timeline.css", "text/css", BinaryData::timeline_css, BinaryData::timeline_cssSize},
+        {"/candidates.css", "text/css", BinaryData::candidates_css, BinaryData::candidates_cssSize},
+        {"/inpaint.css", "text/css", BinaryData::inpaint_css, BinaryData::inpaint_cssSize},
+        {"/audio/drums.js", "text/javascript", BinaryData::drums_js, BinaryData::drums_jsSize},
+        {"/audio/midi-input.js", "text/javascript", BinaryData::midiinput_js, BinaryData::midiinput_jsSize},
+        {"/audio/kick.wav", "audio/wav", BinaryData::kick_wav, BinaryData::kick_wavSize},
+        {"/audio/snare.wav", "audio/wav", BinaryData::snare_wav, BinaryData::snare_wavSize},
+        {"/audio/hat.wav", "audio/wav", BinaryData::hat_wav, BinaryData::hat_wavSize}
+    };
+
+    for (const auto& asset : assets)
+    {
+        if (path == asset.path)
+        {
+            const auto* begin = reinterpret_cast<const std::byte*>(asset.data);
+            return Browser::Resource{{begin, begin + asset.size}, asset.type};
+        }
+    }
+
+    return std::nullopt;
 }
 
 class Page final : public Browser
@@ -31,7 +62,7 @@ public:
     Window() : DocumentWindow({}, juce::Colours::white, DocumentWindow::allButtons)
     {
         auto options = Browser::Options{}.withNativeIntegrationEnabled()
-                                         .withResourceProvider(loadPage)
+                                         .withResourceProvider(loadResource)
                                          .withKeepPageLoadedWhenBrowserIsHidden();
        #if JUCE_WINDOWS
         options = options.withBackend(Browser::Options::Backend::webview2);

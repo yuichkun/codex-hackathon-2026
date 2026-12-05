@@ -1,0 +1,80 @@
+.candidate-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(3px, 1vw, 12px);
+  padding: 9px clamp(5px, 1.6vw, 16px);
+  border-bottom: 1px solid var(--line);
+  background: #f5f5f3;
+}
+.candidate-strip[hidden] { display: none; }
+.rhythm-candidate {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid #c4c4c0;
+  border-radius: 5px;
+  background: white;
+}
+.rhythm-candidate.selected { border-color: var(--ink); }
+.candidate-roll {
+  display: grid;
+  position: relative;
+  grid-template-columns: repeat(16, minmax(0, 1fr));
+  grid-template-rows: repeat(3, 1fr);
+  height: 36px;
+  margin: 7px 5px 4px;
+  align-items: center;
+  background: repeating-linear-gradient(to right, #dcddd8 0 1px, transparent 1px 25%),
+    repeating-linear-gradient(to top, #ebebe8 0 1px, transparent 1px calc(100% / 3));
+}
+.candidate-note {
+  width: 76%;
+  height: 54%;
+  min-width: 1px;
+  border-radius: 1px;
+  background: var(--ink);
+  opacity: 0;
+}
+.candidate-playhead {
+  position: absolute;
+  inset-block: 0;
+  width: 1px;
+  background: var(--ink);
+  pointer-events: none;
+}
+.candidate-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-top: 1px solid #e4e4e1;
+}
+.candidate-actions button {
+  display: grid;
+  min-width: 0;
+  min-height: 36px;
+  place-items: center;
+}
+.candidate-play::before {
+  content: "";
+  border-block: 5px solid transparent;
+  border-left: 8px solid currentColor;
+}
+.rhythm-candidate.playing .candidate-play::before {
+  width: 9px;
+  height: 10px;
+  border: 0;
+  border-inline: 3px solid currentColor;
+  box-sizing: border-box;
+}
+.candidate-apply { border-left: 1px solid #e4e4e1; }
+.candidate-apply::before {
+  content: "";
+  width: 10px;
+  height: 5px;
+  margin-top: -3px;
+  border: solid currentColor;
+  border-width: 0 0 1.5px 1.5px;
+  transform: rotate(-45deg);
+}
+.rhythm-candidate.selected .candidate-apply { background: var(--ink); color: white; }
+@media (pointer: coarse) {
+  .candidate-actions button { min-height: 44px; }
+}
