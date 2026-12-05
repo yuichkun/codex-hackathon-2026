@@ -23,19 +23,23 @@ describe('transport windows', () => {
 
   it('includes the lead-in once, then splits each lap at its exact audio time', () => {
     expect(windows(plan, 25, 0, 3.5)).toEqual([
-      { from: 25, to: 150, elapsed: 0 },
-      { from: 50, to: 150, elapsed: 1.25 },
-      { from: 50, to: 150, elapsed: 2.25 },
-      { from: 50, to: 75, elapsed: 3.25 },
+      { from: 25, to: 150, elapsed: 0, wrapped: false },
+      { from: 50, to: 150, elapsed: 1.25, wrapped: true },
+      { from: 50, to: 150, elapsed: 2.25, wrapped: true },
+      { from: 50, to: 75, elapsed: 3.25, wrapped: true },
     ]);
   });
 
   it('starts a window on the next lap when the previous window ended at the wrap', () => {
-    expect(windows(plan, 100, 0.125, 0.5)).toEqual([{ from: 112.5, to: 150, elapsed: 0.125 }]);
-    expect(windows(plan, 100, 0.5, 0.625)).toEqual([{ from: 50, to: 62.5, elapsed: 0.5 }]);
+    expect(windows(plan, 100, 0.125, 0.5)).toEqual([
+      { from: 112.5, to: 150, elapsed: 0.125, wrapped: false },
+    ]);
+    expect(windows(plan, 100, 0.5, 0.625)).toEqual([
+      { from: 50, to: 62.5, elapsed: 0.5, wrapped: true },
+    ]);
     expect(windows(plan, 325, 0, 0.5)).toEqual([
-      { from: 125, to: 150, elapsed: 0 },
-      { from: 50, to: 75, elapsed: 0.25 },
+      { from: 125, to: 150, elapsed: 0, wrapped: false },
+      { from: 50, to: 75, elapsed: 0.25, wrapped: true },
     ]);
   });
 
@@ -54,7 +58,7 @@ describe('transport windows', () => {
 
   it('schedules an unlooped range once and ignores empty or reversed intervals', () => {
     const off = { ...plan, loop: { ...plan.loop, enabled: false } };
-    expect(windows(off, 300, 0, 1)).toEqual([{ from: 300, to: 400, elapsed: 0 }]);
+    expect(windows(off, 300, 0, 1)).toEqual([{ from: 300, to: 400, elapsed: 0, wrapped: false }]);
     expect(windows({ ...plan, loop: { ...plan.loop, length: 0 } }, 300, 0, 1)).toEqual(
       windows(off, 300, 0, 1),
     );

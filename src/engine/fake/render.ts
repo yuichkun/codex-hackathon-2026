@@ -1,6 +1,13 @@
 // Load each sample once and schedule score events on a shared Web Audio graph.
 // Live windows and offline renders differ only in their time range and clock.
-import type { EngineCommand, EngineEvent, Plan, PlanTrack } from '../protocol.ts';
+import type {
+  EngineCommand,
+  EngineEvent,
+  Plan,
+  PlanAudio,
+  PlanNote,
+  PlanTrack,
+} from '../protocol.ts';
 import { AudioGraph, type Voice } from './audio.ts';
 import { secondsPerTick } from './timing.ts';
 
@@ -53,6 +60,14 @@ function firstOnset(notes: PlanTrack['notes'], from: number): number {
   return low;
 }
 
+// The event's position in an unchanged track identifies its live voice even when the
+// sender has rebuilt every object in the next plan.
+export interface Reservation {
+  voice: Voice;
+  lane: 'notes' | 'audio';
+  index: number;
+}
+
 /** New onsets belong to [from, to); their tails may extend to cutAt (a loop or render end). */
 export function scheduleTrack(
   graph: Pick<AudioGraph, 'automate' | 'note' | 'sample'>,
@@ -64,22 +79,28 @@ export function scheduleTrack(
   step: number,
   cutAt: number,
   chase: boolean,
-): Voice[] {
-  const voices: Voice[] = [];
+  options: { file?: string; held?: ReadonlySet<PlanNote | PlanAudio> } = {},
+): Reservation[] {
+  const voices: Reservation[] = [];
   graph.automate(track, from, to, when, step);
   const timeAt = (tick: number) => when + (tick - from) * step;
 
-  for (let i = chase ? 0 : firstOnset(track.notes, from); i < track.notes.length; i++) {
-    const note = track.notes[i]!;
+  const notes = options.file === undefined ? track.notes : [];
+  for (let i = chase ? 0 : firstOnset(notes, from); i < notes.length; i++) {
+    const note = notes[i]!;
     if (note.start >= to) break;
+    if (options.held?.has(note)) continue;
     const start = Math.max(from, note.start);
     const end = Math.min(note.start + note.length, cutAt);
     if (end > start) {
-      voices.push(graph.note(track.id, note.pitch, note.velocity, timeAt(start), timeAt(end)));
+      const voice = graph.note(track.id, note.pitch, note.velocity, timeAt(start), timeAt(end));
+      voices.push({ voice, lane: 'notes', index: i });
     }
   }
 
-  for (const clip of track.audio) {
+  for (const [index, clip] of track.audio.entries()) {
+    if (options.file !== undefined && clip.file !== options.file) continue;
+    if (options.held?.has(clip)) continue;
     if (clip.start >= to || (!chase && clip.start < from)) continue;
     const start = Math.max(from, clip.start);
     const end = Math.min(clip.start + clip.length, cutAt);
@@ -89,7 +110,8 @@ export function scheduleTrack(
     const offset = clip.offsetSec + (start - clip.start) * step;
     const duration = Math.min((end - start) * step, buffer.duration - offset);
     if (duration > 0) {
-      voices.push(graph.sample(track.id, buffer, offset, clip.gainDb, timeAt(start), duration));
+      const voice = graph.sample(track.id, buffer, offset, clip.gainDb, timeAt(start), duration);
+      voices.push({ voice, lane: 'audio', index });
     }
   }
   return voices;

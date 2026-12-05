@@ -6,7 +6,9 @@ import { lineValue } from './timing.ts';
 export interface Voice {
   readonly trackId: string;
   readonly startTime: number;
+  readonly endTime: number;
   readonly ended: boolean;
+  setEnd(when: number): void;
   stop(when: number): void;
 }
 
@@ -192,16 +194,30 @@ export class AudioGraph {
     source: AudioScheduledSourceNode,
     gain: GainNode,
     startTime: number,
+    naturalEnd = Infinity,
+    retimeEnvelope?: (now: number, end: number) => void,
   ): Voice {
     source.connect(gain);
     gain.connect(channel.gain);
+    const clock = this.context;
     let ended = false;
     let stopTime = Infinity;
     const voice = {
       trackId,
       startTime,
+      get endTime() {
+        return stopTime;
+      },
       get ended() {
         return ended;
+      },
+      setEnd(when: number) {
+        const end = Math.min(when, naturalEnd);
+        const now = clock.currentTime;
+        if (ended || stopTime <= now || end === stopTime) return;
+        if (Number.isFinite(stopTime) && end > now) retimeEnvelope?.(now, end);
+        source.stop(end);
+        stopTime = end;
       },
       stop(when: number) {
         if (ended || when >= stopTime) return;
@@ -232,17 +248,31 @@ export class AudioGraph {
     source.frequency.setValueAtTime(440 * 2 ** ((pitch - 69) / 12), startTime);
     const envelope = this.context.createGain();
     const level = (Math.max(0, Math.min(127, velocity)) / 127) * 0.17;
-    const length = Math.max(0, (endTime ?? Infinity) - startTime);
-    const attack = Math.min(0.006, length / 3);
+    const shape = (from: number, end: number) => {
+      const length = Math.max(0, end - from);
+      envelope.gain.linearRampToValueAtTime(level, from + Math.min(0.006, length / 3));
+      if (Number.isFinite(end)) {
+        envelope.gain.setValueAtTime(level, end - Math.min(0.025, length / 3));
+        envelope.gain.linearRampToValueAtTime(0, end);
+      }
+    };
     envelope.gain.setValueAtTime(0, startTime);
-    envelope.gain.linearRampToValueAtTime(level, startTime + attack);
-    if (endTime !== undefined) {
-      envelope.gain.setValueAtTime(level, endTime - Math.min(0.025, length / 3));
-      envelope.gain.linearRampToValueAtTime(0, endTime);
-    }
-    const voice = this.voice(trackId, channel, source, envelope, startTime);
+    shape(startTime, endTime ?? Infinity);
+    const voice = this.voice(
+      trackId,
+      channel,
+      source,
+      envelope,
+      startTime,
+      Infinity,
+      (now, end) => {
+        // Continue from the current gain even when the edit lands inside an attack or release.
+        envelope.gain.cancelAndHoldAtTime(now);
+        shape(now, end);
+      },
+    );
     source.start(startTime);
-    if (endTime !== undefined) voice.stop(endTime);
+    if (endTime !== undefined) voice.setEnd(endTime);
     return voice;
   }
 
@@ -259,8 +289,10 @@ export class AudioGraph {
     source.buffer = buffer;
     const volume = this.context.createGain();
     volume.gain.value = gainFromDb(gainDb);
-    const voice = this.voice(trackId, channel, source, volume, startTime);
-    source.start(startTime, offsetSec, durationSec);
+    const naturalEnd = startTime + (buffer.duration - offsetSec);
+    const voice = this.voice(trackId, channel, source, volume, startTime, naturalEnd);
+    source.start(startTime, offsetSec);
+    voice.setEnd(startTime + durationSec);
     return voice;
   }
 

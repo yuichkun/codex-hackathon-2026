@@ -26,7 +26,14 @@ const track: PlanTrack = {
 };
 
 function mocks() {
-  const voice = { trackId: track.id, startTime: 0, ended: false, stop: vi.fn() };
+  const voice = {
+    trackId: track.id,
+    startTime: 0,
+    endTime: 1,
+    ended: false,
+    setEnd: vi.fn(),
+    stop: vi.fn(),
+  };
   const graph = {
     automate: vi.fn(),
     note: vi.fn(() => voice),

@@ -33,6 +33,8 @@ export interface ScheduleWindow {
   to: number;
   /** Audio-clock seconds elapsed since the transport anchor at the start of this window. */
   elapsed: number;
+  /** True only at a return from the loop end to its start. */
+  wrapped: boolean;
 }
 
 export function windows(
@@ -47,7 +49,7 @@ export function windows(
 
   const elapsed = Math.max(0, elapsedStartSec);
   const loop = plan.loop;
-  if (!loop.enabled || loop.length <= 0) return [{ from: start, to: end, elapsed }];
+  if (!loop.enabled || loop.length <= 0) return [{ from: start, to: end, elapsed, wrapped: false }];
 
   const result: ScheduleWindow[] = [];
   const loopEnd = loop.start + loop.length;
@@ -61,6 +63,7 @@ export function windows(
     const wraps = nextWrap <= end;
     result.push({
       from,
+      wrapped: cursor >= loopEnd && from === loop.start,
       to: wraps ? loopEnd : wrap(end, loop),
       elapsed: cursor === start ? elapsed : (cursor - anchorTick) * step,
     });
