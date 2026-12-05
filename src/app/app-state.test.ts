@@ -179,7 +179,7 @@ describe('app-state', () => {
     }
   });
 
-  it('leaves source controllers audible and uses the loop for a track without selected material', async () => {
+  it('uses the loop for a track without selected material', async () => {
     const engine = recordingEngine('fake');
     const app = createAppState(createBrowserHost(), () => engine.connection);
     try {
@@ -187,20 +187,7 @@ describe('app-state', () => {
       await vi.waitFor(() =>
         expect(app.skills.value.some(({ name }) => name === 'drum-groove')).toBe(true),
       );
-      app.commit({
-        author: { kind: 'human' },
-        ops: [
-          {
-            op: 'setControllers',
-            region: 'r1',
-            controllers: [{ at: 0, controller: 64, value: 127 }],
-          },
-        ],
-      });
       const before = app.project.value.tracks[0];
-      app.placeSkill('drum-groove');
-      expect(app.project.value.tracks[0]).toBe(before);
-      expect(app.error.value).toMatch(/MIDI controllers/);
       app.setSession({
         selection: { ...app.session.value.selection, tracks: ['t2'], regions: [] },
       });
@@ -216,6 +203,52 @@ describe('app-state', () => {
     }
   });
 
+  it('inherits only controllers inside the groove and restores material edits and placement with Undo', async () => {
+    const host = createBrowserHost();
+    const song = structuredClone(demoProject);
+    const input = song.tracks[0]!.regions[0]!;
+    if (input.kind !== 'notes') throw new Error('Expected the demo input to contain notes');
+    const cc = [
+      { at: 0, controller: 64, value: 127 },
+      { at: PPQ, controller: 1, value: 33 },
+      { at: 2 * PPQ, controller: 64, value: 0 },
+    ];
+    input.controllers = cc;
+    await host.storage.saveProject(song.name, song);
+    const engine = recordingEngine('fake');
+    const app = createAppState(host, () => engine.connection);
+    try {
+      await app.loaded;
+      await vi.waitFor(() =>
+        expect(app.skills.value.some(({ name }) => name === 'drum-groove')).toBe(true),
+      );
+      app.placeSkill('drum-groove');
+      const groove = app.focusedRegion.value!.id;
+      await vi.waitFor(() => expect(app.focusedRegion.value!.controllers).toEqual(cc));
+      app.commit({
+        author: { kind: 'human' },
+        ops: [{ op: 'setRegion', region: groove, length: 2 * PPQ }],
+      });
+      await vi.waitFor(() => expect(app.focusedRegion.value!.controllers).toEqual(cc.slice(0, 2)));
+      const edited = [{ at: PPQ / 2, controller: 7, value: 99 }];
+      app.commit({
+        author: { kind: 'human' },
+        ops: [{ op: 'setControllers', region: input.id, controllers: edited }],
+      });
+      await vi.waitFor(() => expect(app.focusedRegion.value!.controllers).toEqual(edited));
+      await vi.advanceTimersByTimeAsync(16);
+      expect(engine.plans().at(-1)!.tracks[0]!.controllers).toEqual(edited);
+      expect(app.undo()).toBe(true);
+      expect(app.focusedRegion.value!.controllers).toEqual(cc.slice(0, 2));
+      expect(app.undo()).toBe(true);
+      expect(app.focusedRegion.value!.controllers).toEqual(cc);
+      expect(app.undo()).toBe(true);
+      expect(app.focusedRegion.value).toEqual(input);
+    } finally {
+      app.dispose();
+    }
+  });
+
   it('auditions a groove on the normal engine without edits, then applies it as one undoable change', async () => {
     const host = createBrowserHost();
     const examples = host.skills.list;
@@ -226,6 +259,11 @@ describe('app-state', () => {
       await app.loaded;
       engine.ready();
       await vi.waitFor(() => expect(app.skills.value).toHaveLength(1));
+      const cc = [{ at: PPQ, controller: 4, value: 67 }];
+      app.commit({
+        author: { kind: 'human' },
+        ops: [{ op: 'setControllers', region: 'r1', controllers: cc }],
+      });
       app.placeSkill('drum-groove');
       await vi.waitFor(() => expect(app.focusedRegion.value!.notes.length).toBeGreaterThan(0));
       app.setLocalDrumKit('t1', {
@@ -243,6 +281,8 @@ describe('app-state', () => {
       expect(app.drumPreview.value).toEqual([1, 1]);
       const candidate = engine.plans().at(-1)!;
       expect(candidate.tracks[0]!.audio.length).toBeGreaterThan(0);
+      expect(candidate.tracks[0]!.controllers).toEqual(cc);
+      expect(baseline.tracks[0]!.controllers).toEqual(cc);
       expect(candidate.tracks[1]).toEqual(baseline.tracks[1]);
       expect(candidate.loop).toEqual(baseline.loop);
       expect(engine.commands.filter(({ cmd }) => cmd !== 'setPlan')).toHaveLength(transportCount);

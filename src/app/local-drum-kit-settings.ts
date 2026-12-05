@@ -14,7 +14,7 @@ function localWavePath(value: unknown): value is string {
     return false;
   const parts = value.slice(1).split('/');
   return (
-    !/[\u0000-\u001f]/u.test(value) &&
+    Array.from(value).every((character) => character.charCodeAt(0) >= 32) &&
     parts.every((part) => part.length > 0 && part !== '.' && part !== '..')
   );
 }

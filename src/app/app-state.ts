@@ -20,14 +20,13 @@ import { compilePlan } from '../engine/plan.ts';
 import type { EngineCommand, EngineConnection, EngineEvent } from '../engine/protocol.ts';
 import type { HostApi } from '../host/api.ts';
 import { attachSkills } from '../skills/attach.ts';
+import { drumGroove, skillControllers } from '../skills/drum-material.ts';
 import { buildSkillInput } from '../skills/input.ts';
 import { createSkillRuntime } from '../skills/runtime.ts';
 import { withLocalDrumKit, type LocalDrumKit } from './local-drum-kit.ts';
 import { createPluginControls } from './plugins.ts';
 import { createRecording } from './record.ts';
 import { createSampleActions } from './views/samples/place.ts';
-
-const drumGroove = 'drum-groove';
 
 export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine) {
   const store = createStore(demoProject);
@@ -461,10 +460,6 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
             (item) => item.kind === 'notes' && selection.regions.includes(item.id),
           ))
         : undefined;
-    if (source?.kind === 'notes' && source.controllers.length) {
-      showError('Choose a note region without MIDI controllers to use it as drum material.');
-      return;
-    }
     const { start, length } = source ?? store.project.loop;
     const result = commit({
       author: { kind: 'human' },
@@ -534,7 +529,7 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
             op: 'replaceNotes',
             region: region.id,
             notes: output.notes,
-            controllers: output.controllers,
+            controllers: skillControllers(snapshot, region, output.controllers),
           },
         ],
       });
