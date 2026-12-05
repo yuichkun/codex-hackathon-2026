@@ -47,39 +47,6 @@ test('left progressively reduces dense authored material, with the downbeat and 
   for(const notes of generate([hit(7,38,80,.5)],{density:0,tension:0})) assert.ok(has(notes,38,7.5));
 });
 
-test('right creates swung skip beats, syncopated kicks, snare comping and ghosts, and rephrases a straight eighth', () => {
-  const source=[...sparse, hit(2,42,85),hit(6,42,91,0.5)];
-  const right=generate(source,{density:1,tension:.5});
-  for(const notes of right){
-    const hats=lane(notes,42);
-    assert.ok(has(hats,42,2+2/3),'authored eighth swings');
-    assert.ok(has(hats,42,6.5),'explicit 32nd survives');
-    const ride=lane(notes,51);
-    assert.ok(ride.some(e=>e.step%4===0));
-    assert.ok(ride.some(e=>[6,14].includes(e.step) && e.offset>.5));
-    assert.ok(lane(notes,36).some(e=>time(e)%4!==0));
-    const snares=lane(notes,38);
-    assert.ok(snares.some(e=>time(e)%4!==0 && e.velocity<=55));
-    assert.ok(snares.some(e=>e.velocity>=90));
-  }
-});
-
-test('vertical movement independently changes attack, sample tone and double-kick arrangement', () => {
-  for (const density of [0,.5,1]) {
-    const acoustic=generate(sparse,{density,tension:0});
-    const metal=generate(sparse,{density,tension:1});
-    for(let i=0;i<3;i++){
-      assert.ok(acoustic[i].every(e=>e.tone===0));
-      assert.ok(metal[i].every(e=>e.tone===1));
-      const downbeat=events=>events.find(e=>e.note===36 && time(e)===0);
-      assert.ok(downbeat(metal[i]).velocity-downbeat(acoustic[i]).velocity>=45);
-      assert.ok(lane(metal[i],36).some(e=>e.offset===.5));
-      assert.ok(!lane(acoustic[i],36).some(e=>e.offset===.5));
-      assert.ok(mean(metal[i].map(e=>e.velocity))>mean(acoustic[i].map(e=>e.velocity))+12);
-    }
-  }
-});
-
 test('all eight bounded steering choices are deterministic and change complementary previews without changing the neutral center', () => {
   const base=generate(sparse,center);
   for(const plan of [
@@ -147,22 +114,9 @@ test('all eight TR lanes retain velocities and independent 32nd hits at center; 
   assert.equal(exact.length,256);
   for(const e of input) assert.ok(exact.some(a=>a.note===e.note && time(a)===time(e) && a.velocity===e.velocity));
   for(const take of generate(input,{density:0,tension:.25})) {
-    assert.ok(take.length<20);
-    for(const n of notes) assert.ok(lane(take,n).length>0 && lane(take,n).length<=3);
+    assert.ok(take.length<32);
+    for(const n of notes) assert.ok(lane(take,n).length>0 && lane(take,n).length<=6);
   }
-});
-
-test('a lean pattern adds no stray claps or tom fills; a written TR fill can descend to the low tom', () => {
-  for(const density of [0,.5,1]) for(const notes of generate([hit(0,36)],{density,tension:.5})) {
-    assert.ok(notes.every(e=>[36,38,42,51].includes(e.note)));
-    if(density===1) assert.ok(lane(notes,51).some(e=>e.offset>.5));
-  }
-  const source=[hit(0,36),hit(4,39),hit(12,50),hit(6,46)];
-  const [,,answer]=generate(source,{density:1,tension:.5});
-  assert.ok(has(answer,39,4) && has(answer,50,12));
-  assert.equal(lane(answer,38).length,0);
-  assert.ok(lane(answer,45).some(e=>time(e)>12));
-  for(const e of lane(answer,46)) assert.ok(!has(answer,42,time(e)));
 });
 
 test('extra GM voices participate in donor matching and retain the picked tom performance', () => {
@@ -176,4 +130,96 @@ test('extra GM voices participate in donor matching and retain the picked tom pe
     assert.deepEqual(results[0].filter(e=>e.note===45&&e.step===15),notes);
     assert.deepEqual(results[1],source);
   } finally { delete window.beatPerformances; }
+});
+
+const reference = [hit(0,36),hit(4,38),hit(8,36),hit(12,38)];
+const densities = [.1,.35,.6,.9];
+const patternsAt = (input,x,y,plan) => generate(input,{density:x,tension:y},plan);
+
+test('jazz carries a four-quarter ride with late skips, feathered kick and backbeat across every density tier', () => {
+  for (const x of densities) for (const phrase of patternsAt(reference,x,.05)) {
+    for (const t of [0,4,8,12]) assert.ok(has(phrase,51,t));
+    assert.ok([6+2/3,14+2/3].some(t=>has(phrase,51,t)));
+    assert.ok(has(phrase,38,4) && has(phrase,38,12));
+    assert.ok(phrase.every(e=>[36,38,51].includes(e.note) && e.velocity<95));
+    if (x>=.6) {
+      assert.ok(lane(phrase,38).some(e=>e.velocity<51 && time(e)%4!==0));
+      assert.ok(lane(phrase,36).some(e=>time(e)%4!==0));
+    }
+  }
+});
+
+test('metal repeats straight kick/cymbal chugs into rests, adds foot doubles, and supports an explicit half-time backbeat', () => {
+  for (const x of densities) for (const phrase of patternsAt(reference,x,.95)) {
+    assert.ok(phrase.every(e=>[36,38,42].includes(e.note) && Number.isInteger(time(e)*2)));
+    assert.ok(phrase.every(e=>time(e)<15));
+    for (const t of [4,12]) assert.ok(has(phrase,38,t));
+    if (x>=.75) assert.ok(lane(phrase,36).some(e=>time(e)%1===.5));
+  }
+  const [riff] = patternsAt(reference,.1,.95);
+  for (const t of [0,2,8,10]) assert.ok(has(riff,36,t) && has(riff,42,t));
+  assert.ok(!riff.some(e=>time(e)>4 && time(e)<8));
+  assert.ok(!riff.some(e=>time(e)>12));
+  assert.ok(mean(riff.filter(e=>e.note===36).map(e=>e.velocity)) >
+    mean(patternsAt(reference,.1,.05)[0].filter(e=>e.note===36).map(e=>e.velocity))+30);
+  const halfTime=[hit(0,36),hit(8,38,120)];
+  for(const phrase of patternsAt(halfTime,.9,.95)) {
+    assert.ok(has(phrase,38,8));
+    assert.ok(!has(phrase,38,4) && !has(phrase,38,12));
+  }
+});
+
+test('density tiers build on the same phrase, adding work to the feet, backbeat, and clock independently of style', () => {
+  for (const y of [.05,.47,.95]) for(const plan of [{},{rhythm:'broken',touch:'brush'},{rhythm:'swing',touch:'doubleKick'}]) {
+    const points=densities.map(x=>patternsAt(reference,x,y,plan));
+    for(let variant=0;variant<3;variant++) {
+      for(let i=1;i<points.length;i++) {
+        const prev=points[i-1][variant], next=points[i][variant];
+        assert.ok(next.length>prev.length);
+        assert.ok(prev.every(e=>has(next,e.note,time(e))));
+      }
+      for(const note of [36,38,y<.35 ? 51 : 42]) {
+        assert.ok(lane(points[3][variant],note).length>lane(points[0][variant],note).length);
+      }
+    }
+  }
+  const space=patternsAt(reference,.9,.05,{rhythm:'space'})[0];
+  const pocket=patternsAt(reference,.9,.05,{rhythm:'pocket'})[0];
+  assert.ok(lane(space,38).length < lane(pocket,38).length);
+});
+
+test('written quarter/eighth timekeepers adopt the selected groove while expressive strokes remain authored', () => {
+  for (const spacing of [2,4]) {
+    const hats=Array.from({length:16/spacing},(_,i)=>hit(i*spacing,42));
+    const input=[...reference,...hats,hit(7,42,70,.5),hit(7,42,38,.64)];
+    assert.ok(input.every(e=>has(generate(input,center)[1],e.note,time(e))));
+    for (const phrase of patternsAt(input,.9,.05)) {
+      for (const t of [0,4,8,12]) assert.ok(has(phrase,51,t) && !has(phrase,42,t));
+      if(spacing===2) for(const t of [2,6,10,14]) {
+        assert.ok(has(phrase,51,t+2/3) && !has(phrase,42,t));
+      }
+      for(const authored of input.slice(-2)) {
+        assert.ok(phrase.some(e=>e.note===42 && time(e)===time(authored) && e.velocity===authored.velocity));
+      }
+    }
+    const ride=hats.map(e=>({...e,note:51}));
+    for(const phrase of patternsAt([...reference,...ride],.9,.95)) {
+      for(const e of ride) assert.ok(has(phrase,42,time(e)) && !has(phrase,51,time(e)));
+    }
+  }
+});
+
+test('generated strokes respect two hands, one clock surface, deliberate kit voices and nearby explicit pickups', () => {
+  const input=[hit(0,36),hit(4,38,109),hit(4,42,80),hit(8,36),hit(11,50,73,.5),hit(15,45,66,.5)];
+  for (const x of densities) for(const y of [.05,.47,.95]) for(const phrase of patternsAt(input,x,y)) {
+    for (const e of input) assert.ok(has(phrase,e.note,time(e)));
+    for (const key of [45,50]) assert.equal(lane(phrase,key).length,1);
+    for(const e of phrase) {
+      const hands=new Set(phrase.filter(a=>a.note!==36 && Math.abs(time(a)-time(e))<.15).map(a=>a.note));
+      assert.ok(hands.size<=2);
+      assert.ok([...hands].filter(n=>[42,46,51].includes(n)).length<=1);
+    }
+  }
+  const pickups=[hit(0,36),hit(4,38,103,.08),hit(8,36)];
+  for(const phrase of patternsAt(pickups,.9,.95)) assert.equal(lane(phrase,38).filter(e=>Math.abs(time(e)-4)<.26).length,1);
 });

@@ -414,7 +414,7 @@
 
         if (sequence) {
           pad.setAttribute("aria-keyshortcuts", "ArrowLeft ArrowRight ArrowUp ArrowDown Home");
-          pad.setAttribute("aria-description", "Press Home to return both axes to the center.");
+          pad.setAttribute("aria-description", "Move left for Sparse, right for Dense, down for Chill, or up for Aggressive. Press Home to return to the center.");
         }
 
         function draw() {
@@ -425,8 +425,8 @@
           area.style.setProperty("--puck-y", y + "%");
           guide.setAttribute("x2", x);
           guide.setAttribute("y2", y);
-          const horizontal = sequence ? "Chill to Jazz" : "Density";
-          const vertical = sequence ? "Acoustic to Metal" : "Tension";
+          const horizontal = sequence ? "Sparse to Dense" : "Density";
+          const vertical = sequence ? "Chill to Aggressive" : "Tension";
           pad.setAttribute("aria-label",
             `${horizontal} ${Math.round(x)}%, ${vertical} ${Math.round(tension * 100)}%. Adjust with the arrow keys.`);
         }

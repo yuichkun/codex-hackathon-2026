@@ -21,7 +21,7 @@
     surface.setAttribute('aria-description', 'Use the arrow keys to move. Press Space or Enter to toggle a step.');
 
     const padPane = dialog.querySelector('.direction-pane');
-    for (const [edge, text] of [['left', 'Chill'], ['right', 'Jazz'], ['bottom', 'Acoustic'], ['top', 'Metal']]) {
+    for (const [edge, text] of [['left', 'Sparse'], ['right', 'Dense'], ['bottom', 'Chill'], ['top', 'Aggressive']]) {
       padPane.append(label('sequence-axis axis-' + edge, text));
     }
 

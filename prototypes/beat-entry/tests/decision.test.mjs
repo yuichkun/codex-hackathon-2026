@@ -23,6 +23,7 @@ test('real Decisions contract only forwards canonical onsets and pad, coalesces 
   const handle = createGrooveDecisionHandler(async (url, init) => {
     calls++;
     assert.equal(url, 'https://api.openai.com/v1/decisions');
+    assert.equal(init.redirect, 'manual');
     assert.equal(init.headers.Authorization, 'Bearer unit-test-only');
     const body = JSON.parse(init.body);
     assert.equal(body.model, 'gpt-6-luna');
@@ -76,8 +77,9 @@ test('accepts the full eight-voice 256-cell grid and keeps odd thirty-seconds di
     const {input, questions} = JSON.parse(body);
     received.push(input[0].content[0].data.events);
     for (const {instructions} of questions) {
-      for (const anchor of ['sparse and chill', 'closest to the entered rhythm', 'jazz-style',
-        'quiet acoustic', 'aggressive metal', 'double kick']) assert.ok(instructions.includes(anchor));
+      assert.match(instructions, /direction\.tension\) sets style\. At 0 play chill jazz/);
+      assert.match(instructions, /At 1 play aggressive metal with a straight subdivision/);
+      assert.match(instructions, /direction\.density\) sets only how many strokes to play, from sparse at 0 to dense at 1/);
     }
     return Response.json({answers});
   });
