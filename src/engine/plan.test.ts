@@ -70,6 +70,17 @@ describe('compilePlan', () => {
     ]);
   });
 
+  it('plays only controllers within the region when opening an older project', () => {
+    const phrase = region('r1', 20, []);
+    phrase.controllers = [-1, 0, 99, 100, 300].map((at) => ({ at, controller: 64, value: 127 }));
+    const project = { ...emptyProject(), tracks: [{ ...track, regions: [phrase] }] };
+
+    expect(compilePlan(project, { version: 1 }).tracks[0]?.controllers).toEqual([
+      { at: 20, controller: 64, value: 127 },
+      { at: 119, controller: 64, value: 127 },
+    ]);
+  });
+
   it('sorts notes and controllers across regions while preserving track mute and solo', () => {
     const late = region('r1', 20, [note('n1', 10, { pitch: 50 }), note('n2', 0)]);
     late.controllers = [{ at: 12, controller: 64, value: 0 }];
