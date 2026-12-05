@@ -1,0 +1,49 @@
+<!doctype html>
+<!-- Standalone host for the piano roll. Open with vp dev to edit the shared fixture. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Piano roll · Demo project</title>
+    <style>
+      .demo-shell {
+        width: min(100%, 1360px);
+        margin-inline: auto;
+        padding: clamp(12px, 3vw, 40px);
+      }
+      .demo-header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 16px;
+      }
+      .demo-header h1 {
+        margin: 0;
+        font-size: clamp(20px, 2vw, 28px);
+        font-weight: 650;
+        letter-spacing: -0.035em;
+      }
+      .demo-header label {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        color: var(--muted);
+      }
+      .demo-header select {
+        max-width: 100%;
+        padding: 6px 8px;
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        color: var(--fg);
+        background: var(--bg);
+        font: inherit;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="./pianoroll.ts"></script>
+  </body>
+</html>
