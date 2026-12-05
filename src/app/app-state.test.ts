@@ -1,0 +1,174 @@
+// Exercise the page through its host and engine boundaries, including the plans sent
+// after a piano-roll gesture and the transition away from an unresponsive native engine.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { demoProject } from '../core/fixtures.ts';
+import {
+  ENGINE_PROTOCOL,
+  type EngineCommand,
+  type EngineConnection,
+  type EngineEvent,
+} from '../engine/protocol.ts';
+import { createBrowserHost } from '../host/browser.ts';
+import { createAppState } from './app-state.ts';
+
+function recordingEngine(kind: EngineConnection['kind']) {
+  const commands: EngineCommand[] = [];
+  const listeners = new Set<(event: EngineEvent) => void>();
+  const connection: EngineConnection = {
+    kind,
+    send(command) {
+      commands.push(command);
+    },
+    async request() {
+      throw new Error('Unexpected engine request');
+    },
+    on(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+  function emit(event: EngineEvent) {
+    for (const listener of listeners) listener(event);
+  }
+  return {
+    connection,
+    commands,
+    emit,
+    ready: () =>
+      emit({
+        ev: 'ready',
+        engine: kind,
+        protocol: ENGINE_PROTOCOL,
+        sampleRate: 48000,
+        build: 'test',
+      }),
+    plans: () => commands.filter((command) => command.cmd === 'setPlan').map(({ plan }) => plan),
+  };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) =>
+    setTimeout(() => run(performance.now()), 16),
+  );
+  vi.stubGlobal('cancelAnimationFrame', clearTimeout);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+describe('app-state', () => {
+  it('sends one plan per frame and restores the original pitch in one undo', async () => {
+    const engine = recordingEngine('fake');
+    const app = createAppState(createBrowserHost(), () => engine.connection);
+    engine.ready();
+    await app.loaded;
+    await vi.advanceTimersByTimeAsync(16);
+    const initialPlans = engine.plans();
+    const initial = initialPlans.at(-1)!;
+    expect(initial.tracks[0]!.notes[0]!.pitch).toBe(60);
+
+    for (const pitch of [61, 65]) {
+      app.commit({
+        author: { kind: 'human' },
+        gesture: 'drag-first-note',
+        ops: [{ op: 'setNotes', region: 'r1', notes: [{ id: 'n1', pitch }] }],
+      });
+    }
+    expect(engine.plans()).toHaveLength(initialPlans.length);
+    await vi.advanceTimersByTimeAsync(16);
+    const edited = engine.plans().at(-1)!;
+    expect(engine.plans()).toHaveLength(initialPlans.length + 1);
+    expect(edited.version).toBeGreaterThan(initial.version);
+    expect(edited.tracks[0]!.notes[0]!.pitch).toBe(65);
+
+    app.undo();
+    await vi.advanceTimersByTimeAsync(16);
+    const restored = engine.plans().at(-1)!;
+    expect(restored.version).toBeGreaterThan(edited.version);
+    expect(restored.tracks).toEqual(initial.tracks);
+    app.redo();
+    await vi.advanceTimersByTimeAsync(16);
+    expect(engine.plans().at(-1)!.tracks).toEqual(edited.tracks);
+    app.dispose();
+  });
+
+  it('keeps a ready native engine and relays its position without recompiling', async () => {
+    const engine = recordingEngine('native');
+    const makeFake = vi.fn(() => recordingEngine('fake').connection);
+    const app = createAppState({ ...createBrowserHost(), engine: engine.connection }, makeFake);
+    await app.loaded;
+    engine.ready();
+    await vi.advanceTimersByTimeAsync(3001);
+    const count = engine.plans().length;
+    expect(count).toBeGreaterThan(0);
+    app.seek(1440);
+    app.play();
+    expect(engine.commands).toContainEqual({ cmd: 'seek', ticks: 1440 });
+    expect(engine.commands).toContainEqual({ cmd: 'play' });
+    engine.emit({ ev: 'position', ticks: 1440, playing: true });
+    expect(app.session.value).toMatchObject({ playhead: 1440, playing: true });
+    await vi.advanceTimersByTimeAsync(16);
+    expect(engine.plans()).toHaveLength(count);
+    expect(makeFake).not.toHaveBeenCalled();
+    app.dispose();
+  });
+
+  it.each(['timeout', 'error'] as const)(
+    'switches to the stand-in on native %s',
+    async (reason) => {
+      const native = recordingEngine('native');
+      const fake = recordingEngine('fake');
+      const makeFake = vi.fn(() => fake.connection);
+      const app = createAppState({ ...createBrowserHost(), engine: native.connection }, makeFake);
+      await app.loaded;
+      if (reason === 'timeout') {
+        await vi.advanceTimersByTimeAsync(2999);
+        expect(makeFake).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+      } else {
+        native.emit({ ev: 'error', message: 'Native engine unavailable' });
+      }
+      expect(makeFake).toHaveBeenCalledOnce();
+      fake.ready();
+      await vi.advanceTimersByTimeAsync(16);
+      expect(fake.plans().at(-1)!.tracks[0]!.notes[0]!.pitch).toBe(60);
+      fake.emit({ ev: 'position', ticks: 480, playing: true });
+      native.emit({ ev: 'position', ticks: 0, playing: false });
+      expect(app.session.value).toMatchObject({ playhead: 480, playing: true });
+      app.stop();
+      expect(fake.commands).toContainEqual({ cmd: 'stop' });
+      app.dispose();
+    },
+  );
+
+  it('auditions piano keys on the track that owns the focused region', async () => {
+    const engine = recordingEngine('fake');
+    const app = createAppState(createBrowserHost(), () => engine.connection);
+    engine.ready();
+    await app.loaded;
+    app.setSession({ focusedRegion: 'r2' });
+    app.audition({ pitch: 39, velocity: 92, on: true });
+    app.audition({ pitch: 39, velocity: 92, on: false });
+    expect(engine.commands).toContainEqual({ cmd: 'noteOn', track: 't2', pitch: 39, velocity: 92 });
+    expect(engine.commands).toContainEqual({ cmd: 'noteOff', track: 't2', pitch: 39 });
+    app.dispose();
+  });
+
+  it('opens a saved song and writes later edits back through the host', async () => {
+    const host = createBrowserHost();
+    const saved = { ...demoProject, name: 'Encore', tempoBpm: 110 };
+    await host.storage.saveProject(saved.name, saved);
+    const engine = recordingEngine('fake');
+    const app = createAppState(host, () => engine.connection);
+    engine.ready();
+    await app.loaded;
+    expect(app.project.value).toEqual(saved);
+    app.commit({ author: { kind: 'human' }, ops: [{ op: 'setProject', tempoBpm: 120 }] });
+    await app.save();
+    expect(await host.storage.loadProject(saved.name)).toMatchObject({ tempoBpm: 120 });
+    app.dispose();
+  });
+});
