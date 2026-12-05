@@ -31,6 +31,38 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
     );
     return region?.kind === 'notes' ? region : undefined;
   });
+  const scoreParts = computed(() =>
+    project.value.tracks.flatMap((track) =>
+      track.regions
+        .filter((region) => region.kind === 'notes')
+        .map((region) => ({ track, region })),
+    ),
+  );
+  const selectedRegions = computed(() => session.value.selection.regions);
+  const scoreRegions = computed(() => {
+    const ids = selectedRegions.value;
+    if (ids.length <= 1 && focusedRegion.value) return [focusedRegion.value];
+    return scoreParts.value
+      .filter(({ region }) => ids.includes(region.id))
+      .map(({ region }) => region);
+  });
+
+  function toggleScorePart(id: string) {
+    const ids = new Set(scoreRegions.value.map((region) => region.id));
+    if (ids.has(id)) ids.delete(id);
+    else ids.add(id);
+    const parts = scoreParts.value.filter(({ region }) => ids.has(region.id));
+    const focus = store.session.focusedRegion;
+    store.setSession({
+      focusedRegion: focus && ids.has(focus) ? focus : (parts[0]?.region.id ?? null),
+      selection: {
+        ...store.session.selection,
+        regions: parts.map(({ region }) => region.id),
+        tracks: [...new Set(parts.map(({ track }) => track.id))],
+        notes: [],
+      },
+    });
+  }
 
   let engine = host.engine ?? makeFakeEngine();
   let unsubscribeEngine: (() => void) | undefined;
@@ -230,6 +262,9 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
     session,
     history,
     focusedRegion,
+    scoreParts,
+    scoreRegions,
+    toggleScorePart,
     engineKind,
     error,
     canUndo,
