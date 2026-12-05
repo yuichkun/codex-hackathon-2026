@@ -1,6 +1,14 @@
 <!-- Hosts the arrangement, transport, skill controls and note editor for the current project. -->
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import {
+  computed,
+  defineAsyncComponent,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+} from 'vue';
 import { PPQ } from '../core/schema.ts';
 import type { PluginInfo } from '../engine/protocol.ts';
 import { getHost } from '../host/index.ts';
@@ -44,6 +52,10 @@ const { skills, focusedSkill, focusedSkillStatus, skillPanelEvents } = state;
 const selectedTrack = computed(() =>
   project.value.tracks.find((track) => track.id === session.value.selection.tracks[0]),
 );
+const { scoreParts, scoreRegions } = state;
+const editorViews = ['Piano roll', 'Notation'] as const;
+const editorView = ref<(typeof editorViews)[number]>('Piano roll');
+const NotationView = defineAsyncComponent(() => import('./views/NotationView.vue'));
 
 const { plugins } = state;
 const { catalog, statuses, params } = plugins;
@@ -197,8 +209,35 @@ onBeforeUnmount(() => {
         :error="focusedSkillStatus?.error"
         v-on="skillPanelEvents"
       />
+      <div class="editor-controls" @keydown.space.stop>
+        <div role="group" aria-label="Note editor view">
+          <button
+            v-for="view in editorViews"
+            :key="view"
+            type="button"
+            :aria-pressed="editorView === view"
+            @click="editorView = view"
+          >
+            {{ view }}
+          </button>
+        </div>
+        <details v-if="editorView === 'Notation' && scoreParts.length">
+          <summary>Score parts</summary>
+          <div class="score-parts">
+            <label v-for="{ track, region } in scoreParts" :key="region.id">
+              <input
+                type="checkbox"
+                :checked="scoreRegions.includes(region)"
+                @change="state.toggleScorePart(region.id)"
+              />
+              {{ track.name }} · {{ region.name || region.id }}
+            </label>
+          </div>
+        </details>
+      </div>
       <PianoRollView
         v-if="focusedRegion"
+        v-show="editorView === 'Piano roll'"
         :key="focusedRegion.id"
         :project="project"
         :session="session"
@@ -207,7 +246,15 @@ onBeforeUnmount(() => {
         @session="state.setSession"
         @audition="state.audition"
       />
-      <p v-else class="empty-editor">Select a note region to open the piano roll.</p>
+      <p v-else-if="editorView === 'Piano roll'" class="empty-editor">
+        Select a note region to open the piano roll.
+      </p>
+      <NotationView
+        v-if="editorView === 'Notation'"
+        :project="project"
+        :session="session"
+        :regions="scoreRegions"
+      />
       <details
         v-if="pluginTrack"
         class="plugins"
@@ -302,6 +349,38 @@ main {
 }
 main > * {
   min-width: 0;
+}
+.editor-controls,
+.editor-controls [role='group'] {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.editor-controls button[aria-pressed='true'] {
+  color: var(--bg);
+  background: var(--selected);
+}
+.editor-controls details {
+  position: relative;
+  margin-inline-start: 12px;
+}
+.editor-controls summary {
+  cursor: pointer;
+}
+.score-parts {
+  position: absolute;
+  z-index: 3;
+  display: grid;
+  gap: 6px;
+  inset-inline-end: 0;
+  width: max-content;
+  max-width: min(260px, 75vw);
+  max-height: 45vh;
+  overflow: auto;
+  padding: 10px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
 }
 .assistant {
   height: clamp(320px, 70vh, 740px);
