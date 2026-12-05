@@ -194,6 +194,11 @@ export interface Transaction {
    * Derived content: a skill region's notes written after its values changed. It joins the step
    * that caused it instead of making a step of its own, so one undo takes back the value AND the
    * notes it produced.
+   *
+   * "The step that caused it" is the latest step in the history that changed what that region is
+   * made from: a placeSkill, setSkill or relinkSkill on it, or a change to its length or to one of
+   * its material regions. Other steps may have been committed in between; the derived content
+   * does not join those. When no such step is left in the history, it joins the latest step.
    */
   derived?: boolean;
   /**

@@ -150,7 +150,7 @@ export const TOOLS: ToolSpec[] = [
   {
     name: 'skill_guide',
     description:
-      'How to write a skill: the folder to write in, the kit API (everything a skill may import) and the rules. Read it before you create or change a skill. You write the files yourself with your own file tools; the app rebuilds a skill whenever its files change.',
+      'Read this before you create or change a skill. It describes the skill folder, the kit API and the authoring rules. You may import kit and use relative paths to modules bundled in the same skill folder. External packages are unavailable. Write the files with your file tools. The app rebuilds the skill when its files change.',
     input: obj({}),
   },
   {

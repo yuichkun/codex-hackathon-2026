@@ -171,33 +171,52 @@ describe('Verovio engraving', () => {
 
   afterAll(() => renderer.destroy());
 
-  it('keeps attacks on the triplet grid after a 32nd-triplet rest', () => {
-    const xml = toMusicXml(project, [
-      region([
-        note('n1', 0, 240),
-        note('n2', 320, 320),
-        note('n3', 640, 320),
-        note('n4', 960, 960),
-      ]),
-    ]);
-    expect(renderer.loadData(xml)).toBeTruthy();
-    const attacks = renderer
-      .renderToTimemap({ useFractions: true })
-      .filter((entry) => entry.on?.length)
-      .map((entry) => [entry.on, entry.qfrac]);
-    expect(attacks).toEqual([
-      [['n1'], [0, 1]],
-      [['n2'], [1, 3]],
-      [['n3'], [2, 3]],
-      [['n4'], [1, 1]],
-    ]);
-    const rest = notesIn(xml).find(
-      (n) => n.includes('<rest') && duration(n) === divisions(xml) / 12,
-    );
-    expect(rest).toContain('<type>32nd</type>');
-    expect(rest).toContain('<actual-notes>3</actual-notes>');
-    expect(rest).toContain('<normal-notes>2</normal-notes>');
-  });
+  it.each([
+    {
+      type: '32nd',
+      triplet: 320,
+      positions: [
+        [0, 1],
+        [1, 3],
+        [2, 3],
+        [1, 1],
+      ],
+    },
+    {
+      type: '64th',
+      triplet: 160,
+      positions: [
+        [0, 1],
+        [1, 6],
+        [1, 3],
+        [1, 2],
+      ],
+    },
+  ])(
+    'keeps attacks on the triplet grid after a $type-triplet rest',
+    ({ type, triplet, positions }) => {
+      const xml = toMusicXml(project, [
+        region([
+          note('n1', 0, (3 * triplet) / 4),
+          note('n2', triplet, triplet),
+          note('n3', 2 * triplet, triplet),
+          note('n4', 3 * triplet, 3 * triplet),
+        ]),
+      ]);
+      expect(renderer.loadData(xml)).toBeTruthy();
+      const attacks = renderer
+        .renderToTimemap({ useFractions: true })
+        .filter((entry) => entry.on?.length)
+        .map((entry) => [entry.on, entry.qfrac]);
+      expect(attacks).toEqual(positions.map((position, index) => [[`n${index + 1}`], position]));
+      const rest = notesIn(xml).find(
+        (n) => n.includes('<rest') && duration(n) === (triplet * divisions(xml)) / (4 * PPQ),
+      );
+      expect(rest).toContain(`<type>${type}</type>`);
+      expect(rest).toContain('<actual-notes>3</actual-notes>');
+      expect(rest).toContain('<normal-notes>2</normal-notes>');
+    },
+  );
 
   it('keeps a complete on-beat triplet together after a partial group', () => {
     const notes = [

@@ -46,11 +46,9 @@ for (const [index, type] of [
 ].entries()) {
   const ticks = (2 * PPQ) / 2 ** index;
   rhythms.push({ ticks, type }, { ticks: ticks * 1.5, type, dot: true });
-  if (type === 'eighth' || type === '16th' || type === '32nd') {
-    rhythms.push(
-      { ticks: (ticks * 2) / 3, type, tuplet: 3 },
-      { ticks: (ticks * 4) / 5, type, tuplet: 5 },
-    );
+  if (['eighth', '16th', '32nd', '64th'].includes(type)) {
+    rhythms.push({ ticks: (ticks * 2) / 3, type, tuplet: 3 });
+    if (type !== '64th') rhythms.push({ ticks: (ticks * 4) / 5, type, tuplet: 5 });
   }
 }
 rhythms.sort((a, b) => b.ticks - a.ticks);

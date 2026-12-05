@@ -1,4 +1,4 @@
-// CONTRACT 4 of 5: the skill window. Everything a skill may import is in this file.
+// CONTRACT 4 of 5: the API the app provides to skills through 'kit'.
 //
 // A skill is a reusable musical idea (docs/context.md, "スキル"): a RULE that turns values and
 // context into notes, the CONTROLS that move the rule, and the values. Skills are written by the
@@ -7,8 +7,9 @@
 //   <library>/skills/<name>/skill.ts    default export: defineSkill({ ... })
 //   <library>/skills/<name>/README.md   the idea in words: what it is for, what each control decides
 //
-// A skill imports only from 'kit' (this file). No other import, no DOM (outside `surface`), no
-// network, no timers, no global state.
+// A skill may import 'kit' and use relative paths to modules bundled in its own skill folder.
+// External packages are unavailable. Only `surface` may use the DOM. Skills must not use the
+// network, timers or global state.
 //
 //   import { defineSkill, number, xy } from 'kit';
 //   export default defineSkill({
