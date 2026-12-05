@@ -102,9 +102,7 @@ const rack = computed(() =>
     <p v-if="engineKind === 'fake'" class="notice">
       The stand-in engine uses built-in sound. Open the Mac app to use installed plugins.
     </p>
-    <p v-else-if="!engineKind || loading" class="notice" role="status">
-      Loading plugins…
-    </p>
+    <p v-else-if="!engineKind || loading" class="notice" role="status">Loading plugins…</p>
     <p v-else-if="plugins === null" class="notice">Select Rescan to load the plugin list.</p>
     <p v-else-if="!plugins.length" class="notice">No installed plugins found.</p>
     <div v-else class="browser">
