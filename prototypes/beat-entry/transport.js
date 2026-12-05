@@ -3,15 +3,14 @@
 
   // Four sixteenth notes per beat, at 120 BPM.
   const stepDuration = 60 / 120 / 4;
-  const lookahead = 0.09;
+  // A half second of cancellable voices keeps the audio clock playing through
+  // short main-thread stalls during imports, edits and rendering.
+  const lookahead = 0.5;
   let playing = null;
 
-  function cancelVoices(session, fromTime, keepMatching = false) {
+  function cancelVoices(session, fromTime, keep) {
     for (const [key, hit] of session.hits) {
-      if (hit.time < fromTime) continue;
-      const cell = session.pattern.steps[hit.step % session.pattern.steps.length];
-      if (keepMatching && cell.some(event => event.key === hit.event.key &&
-        event.offset === hit.event.offset && event.velocity === hit.event.velocity)) continue;
+      if (hit.time < fromTime || keep?.(hit)) continue;
       hit.source?.stop();
       session.hits.delete(key);
     }
@@ -22,11 +21,12 @@
     if (!current || (owner !== undefined && owner !== current.owner)) return;
     playing = null;
     clearInterval(current.timer);
+    current.clock?.removeEventListener('statechange', current.tick);
     cancelVoices(current, -Infinity);
     current.onStop?.();
   }
 
-  function indexEvents(events, length) {
+  function indexEvents(events, length, previous) {
     const steps = Array.from({ length }, () => []);
     let minOffset = 0, maxOffset = 0, pickup = 0;
     for (const event of events) {
@@ -37,14 +37,33 @@
       minOffset = Math.min(minOffset, offset);
       maxOffset = Math.max(maxOffset, offset);
       pickup = Math.min(pickup, event.step + offset);
-      const ordinal = cell.filter(hit => hit.note === event.note).length;
-      cell.push({ note: event.note, velocity: event.velocity, offset, key: event.note + '/' + ordinal });
+      cell.push({ note: event.note, velocity: event.velocity, offset });
     }
-    return { steps, minOffset, maxOffset, pickup };
+    let nextKey = previous?.nextKey ?? 0;
+    for (let step = 0; step < steps.length; step++) {
+      const cell = steps[step];
+      if (!cell.length) continue;
+      if (previous) {
+        // Preserve the identity of unchanged flam strokes before matching moved
+        // strokes. Removing the first stroke must not rename the second.
+        const remaining = previous.steps[step % previous.steps.length].slice();
+        for (const sameOffset of [true, false]) {
+          for (const hit of cell) {
+            if (hit.key !== undefined) continue;
+            const index = remaining.findIndex(old => old.note === hit.note && (!sameOffset || old.offset === hit.offset));
+            if (index >= 0) hit.key = remaining.splice(index, 1)[0].key;
+          }
+        }
+      }
+      for (const hit of cell) {
+        if (hit.key === undefined) hit.key = nextKey++;
+      }
+    }
+    return { steps, minOffset, maxOffset, pickup, nextKey };
   }
 
   function tick(session, previousPattern) {
-    if (session !== playing || !session.clock) return;
+    if (session !== playing || session.clock?.state !== 'running') return;
     const now = session.clock.currentTime;
     const position = (now - session.startTime) / stepDuration;
     // Inspect neighboring grid cells: a late hit and the next cell's pickup can
@@ -56,7 +75,9 @@
       - Math.max(maxOffset, previousPattern?.maxOffset ?? 0)));
     const last = Math.ceil((until - session.startTime) / stepDuration - Math.min(minOffset, previousPattern?.minOffset ?? 0));
     for (const [key, hit] of session.hits) {
-      if (!hit.source && hit.step < first) session.hits.delete(key);
+      // Keep played identities through the current loop. The scheduling horizon
+      // can be far ahead of an offset edit that crosses the audible playhead.
+      if (!hit.source && hit.step < Math.floor(position) - steps.length) session.hits.delete(key);
     }
     for (let step = first; step <= last; step++) {
       for (const event of steps[step % steps.length]) {
@@ -93,8 +114,10 @@
       if (session !== playing) return;
       session.clock = clock;
       session.startTime = clock.currentTime + 0.025 - session.pattern.pickup * stepDuration;
+      session.tick = () => tick(session);
+      clock.addEventListener('statechange', session.tick);
       tick(session);
-      session.timer = setInterval(() => tick(session), 20);
+      session.timer = setInterval(session.tick, 20);
     } catch (error) {
       if (playing === session) stop();
       throw error;
@@ -105,14 +128,23 @@
     const session = playing;
     if (!session || session.owner !== owner || !Number.isInteger(length) || length < 1) return;
     const previousPattern = session.pattern;
-    session.pattern = indexEvents(events, length);
-    if (!session.clock) return;
-    const cutoff = session.clock.currentTime + 0.005;
-    cancelVoices(session, cutoff, true);
+    session.pattern = indexEvents(events, length, previousPattern);
+    reschedule(session, hit => session.pattern.steps[hit.step % length].some(event =>
+      event.key === hit.event.key && event.offset === hit.event.offset && event.velocity === hit.event.velocity
+    ), previousPattern);
+  }
+
+  function reschedule(session, keep, previousPattern) {
+    if (!session?.clock) return;
+    const cutoff = session.clock.currentTime + (session.clock.state === 'running' ? 0.005 : 0);
+    cancelVoices(session, cutoff, keep);
     session.until = cutoff;
     tick(session, previousPattern);
   }
 
   window.beatTransport = { play, stop, update, isPlaying: owner => playing?.owner === owner };
+  window.addEventListener('beat-entry:sample-replaced', ({ detail }) => {
+    reschedule(playing, hit => hit.event.note !== detail.note);
+  });
   window.addEventListener('pagehide', () => stop());
 })();

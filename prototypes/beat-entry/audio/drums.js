@@ -4,10 +4,12 @@
   const scriptURL = document.currentScript?.src;
   const sampleRoot = scriptURL ? new URL('./', scriptURL) : new URL('audio/', document.baseURI);
   const voices = new Map([[36, 'kick.wav'], [38, 'snare.wav'], [42, 'hat.wav']].map(
-    ([note, file]) => [note, { file, defaultBuffer: null, replacement: null, loading: null, revision: 0 }]
+    ([note, file]) => [note, { note, file, defaultBuffer: null, fallback: null, replacement: null, loading: null, revision: 0 }]
   ));
   const pending = [];
   let context = null;
+  let output;
+  const mixRange = 4;
   let enabling = 0;
   let enabled = false;
 
@@ -16,15 +18,22 @@
       const Context = window.AudioContext || window.webkitAudioContext;
       if (!Context) throw new Error('Web Audio is unavailable');
       context = new Context();
+      // Mix before limiting so a quiet hit stays linear, including its velocity.
+      // The shaper input covers four full-scale voices in either direction.
+      output = context.createWaveShaper();
+      const linearPeak = 0.85;
+      const knee = 1 - linearPeak;
+      const curve = new Float32Array(1025);
+      for (let i = 0; i < curve.length; i++) {
+        const level = mixRange * (2 * i / (curve.length - 1) - 1);
+        const excess = Math.max(0, Math.abs(level) - linearPeak);
+        curve[i] = excess === 0 ? level : Math.sign(level) * (1 - knee / (1 + excess / knee));
+      }
+      output.curve = curve;
+      output.connect(context.destination);
       context.addEventListener('statechange', flush);
     }
     return context;
-  }
-
-  function decode(data) {
-    return new Promise((resolve, reject) => {
-      audioContext().decodeAudioData(data, resolve, reject);
-    });
   }
 
   function loadDefault(voice) {
@@ -34,9 +43,13 @@
         const response = await fetch(new URL(voice.file, sampleRoot));
         if (!response.ok) throw new Error('Could not load ' + voice.file + ' (HTTP ' + response.status + ')');
         // Keep the shipped sound available even if a replacement wins during kit loading.
-        voice.defaultBuffer = await decode(await response.arrayBuffer());
+        voice.defaultBuffer = await audioContext().decodeAudioData(await response.arrayBuffer());
+        if (voice.fallback) {
+          voice.fallback = null;
+          if (!voice.replacement) notifySample(voice.note);
+        }
       })().catch(error => {
-        if (!voice.replacement) throw error;
+        if (!voice.replacement && !voice.fallback) throw error;
       }).finally(() => {
         voice.loading = null;
       });
@@ -47,10 +60,10 @@
   function play(voice, velocity, time) {
     const source = context.createBufferSource();
     const gain = context.createGain();
-    source.buffer = voice.replacement?.buffer ?? voice.defaultBuffer;
-    gain.gain.value = velocity / 127;
+    source.buffer = voice.replacement?.buffer ?? voice.defaultBuffer ?? voice.fallback;
+    gain.gain.value = velocity / (127 * mixRange);
     source.connect(gain);
-    gain.connect(context.destination);
+    gain.connect(output);
     source.onended = () => {
       source.disconnect();
       gain.disconnect();
@@ -78,7 +91,8 @@
       const resumed = ctx.state === 'running' ? Promise.resolve() : ctx.resume();
       await Promise.all([resumed, ...Array.from(voices.values(), loadDefault)]);
       enabled = true;
-      flush();
+      if (ctx.state === 'running') flush();
+      else pending.length = 0;
       return ctx;
     } finally {
       enabling--;
@@ -97,7 +111,9 @@
     if (when !== undefined && (!Number.isFinite(when) || when < 0)) return false;
     if (!enabled && !enabling) return false;
 
-    if (enabled && context.state === 'running') {
+    if (enabled) {
+      // A live hit played during an interruption must not sound later at resume.
+      if (context.state !== 'running') return false;
       play(voice, velocity, when ?? context.currentTime);
     } else {
       // Bound the backlog if a device streams MIDI before the browser unlocks audio.
@@ -105,6 +121,10 @@
       pending.push({ voice, velocity, when, arrival: performance.now() });
     }
     return true;
+  }
+
+  function notifySample(note, undo) {
+    window.dispatchEvent(new CustomEvent('beat-entry:sample-replaced', { detail: { note, undo } }));
   }
 
   async function setSample(note, sample) {
@@ -116,9 +136,9 @@
       buffer = sample;
     } else if (sample instanceof ArrayBuffer) {
       // decodeAudioData may detach its input. Keep the caller's buffer usable.
-      buffer = await decode(sample.slice(0));
+      buffer = await audioContext().decodeAudioData(sample.slice(0));
     } else if (sample instanceof Blob) {
-      buffer = await decode(await sample.arrayBuffer());
+      buffer = await audioContext().decodeAudioData(await sample.arrayBuffer());
     } else {
       throw new TypeError('Expected a File, ArrayBuffer, or AudioBuffer');
     }
@@ -131,9 +151,17 @@
       // A decode started before undo must not overwrite the restored sound.
       voice.revision++;
       voice.replacement = previous;
+      if (!previous && !voice.defaultBuffer && enabled) {
+        // If the kit loaded using this replacement during an outage, keep a
+        // playable buffer until the retry has restored the shipped sample.
+        voice.fallback = buffer;
+        void loadDefault(voice);
+      } else {
+        notifySample(note);
+      }
       return true;
     }
-    window.dispatchEvent(new CustomEvent('beat-entry:sample-replaced', { detail: { note, undo } }));
+    notifySample(note, undo);
     return true;
   }
 

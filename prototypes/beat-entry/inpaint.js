@@ -76,6 +76,10 @@
       });
     }
     const play = tool('play', 'リージョンを再生');
+    const sampleStatus = document.createElement('p');
+    sampleStatus.className = 'inpaint-sample-status';
+    sampleStatus.setAttribute('role', 'status');
+    sampleStatus.hidden = true;
     const panel = div('inpaint-panel');
     const labels = div('inpaint-lanes');
     for (const lane of lanes) {
@@ -92,15 +96,23 @@
       file.hidden = true;
       file.dataset.sampleNote = lane.note;
       key.addEventListener('click', () => file.click());
+      let selection = 0;
       file.addEventListener('change', async () => {
         const selected = file.files[0];
         file.value = '';
         if (!selected) return;
+        const attempt = ++selection;
         try {
-          await window.beatDrums.setSample(lane.note, selected);
+          const changed = await window.beatDrums.setSample(lane.note, selected);
+          if (attempt !== selection || !changed) return;
           key.setAttribute('aria-label', label);
+          if (sampleStatus.dataset.note === String(lane.note)) sampleStatus.hidden = true;
         } catch {
+          if (attempt !== selection) return;
           key.setAttribute('aria-label', label + '（読み込みに失敗。再試行）');
+          sampleStatus.dataset.note = lane.note;
+          sampleStatus.textContent = lane.name + 'の音声を読み込めませんでした。別の音声ファイルを選んでください。';
+          sampleStatus.hidden = false;
         }
       });
       labels.append(key, file);
@@ -119,7 +131,7 @@
     viewport.append(grid);
     panel.append(labels, viewport);
     container.classList.add('inpaint');
-    container.append(tools, panel);
+    container.append(tools, sampleStatus, panel);
     container.hidden = true;
 
     let region = null;
@@ -204,15 +216,13 @@
           button.dataset.step = step;
           button.dataset.note = lane.note;
           button.dataset.row = row;
-          button.tabIndex = step === 0 && row === 0 ? 0 : -1;
+          button.tabIndex = step === focus.step && row === focus.row ? 0 : -1;
           cells.push(button);
           strip.append(button);
         }
         grid.append(strip);
       }
       grid.append(selectionBox, head);
-      focus = { row: 0, step: 0 };
-      viewport.scrollLeft = 0;
     }
     function drawNotes() {
       const notes = new Set(region.events.map(event => event.step + '/' + event.note));
@@ -223,16 +233,36 @@
         button.setAttribute('aria-label', lanes[row].name + '、' + (Math.floor(step / 16) + 1)
           + '小節目、' + (step % 16 + 1) + 'ステップ、' + (on ? 'あり' : 'なし'));
       }
-      if (playing) transport.update(owner, region.events, steps);
+      play.disabled = notes.size === 0;
+      if (playing) {
+        if (play.disabled) stop();
+        else transport.update(owner, region.events, steps);
+      }
     }
     function show(next) {
       const total = next.bars * 16;
       if (next !== region || total !== steps) {
-        stop();
+        const sameRegion = next === region;
+        const restoreFocus = sameRegion && grid.contains(document.activeElement);
+        const scrollLeft = sameRegion ? viewport.scrollLeft : 0;
+        endDrag();
+        if (!sameRegion) stop();
         region = next;
         steps = total;
+        const fit = point => ({ row: point.row, step: Math.min(steps - 1, point.step) });
+        focus = sameRegion ? fit(focus) : { row: 0, step: 0 };
         buildGrid();
-        setMode('range');
+        if (sameRegion) {
+          if (anchor && extent) {
+            if (Math.min(anchor.step, extent.step) >= steps) anchor = extent = null;
+            else { anchor = fit(anchor); extent = fit(extent); }
+          }
+          drawSelection();
+        } else {
+          setMode('range');
+        }
+        viewport.scrollLeft = scrollLeft;
+        if (restoreFocus) focusCell(focus, true);
       }
       drawNotes();
       container.hidden = false;

@@ -29,13 +29,14 @@
       if (session !== current) return;
       const inputs = new Set([...current.access.inputs.values()].filter(port => port.state === 'connected'));
       for (const port of current.ports) {
-        if (!inputs.has(port)) {
+        // Keep the handle: Web MIDI can reopen a pending port when it is plugged
+        // back in. Disconnect must also close the ports missing from inputs.
+        if (!inputs.has(port) && port.onmidimessage === receive) {
           port.onmidimessage = null;
-          current.ports.delete(port);
         }
       }
       for (const port of inputs) {
-        if (current.ports.has(port)) continue;
+        if (port.onmidimessage === receive) continue;
         current.ports.add(port);
         port.onmidimessage = receive;
       }

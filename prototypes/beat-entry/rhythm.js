@@ -24,8 +24,25 @@
     return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
   }
 
-  // Coordinates are only used to compare marks with each other. A phrase can be
-  // drawn at any location, squeezed horizontally, or drawn above another phrase.
+  // Coordinates describe the drawing's own extent. Treat a tight patch of dots
+  // as one onset; cap its width so distinct sixteenths stay separate.
+  function onsets(points) {
+    const sorted = [...new Set(points)].sort((a, b) => a - b);
+    if (sorted.length < 2) return sorted;
+    // A regular run in a small corner can be finer than the usual brush tolerance.
+    const gap = (sorted.at(-1) - sorted[0]) / (sorted.length - 1);
+    const repeated = sorted.length >= 8 && sorted.every((x, i) =>
+      i === 0 || Math.abs(x - sorted[i - 1] - gap) <= 0.3 * gap);
+    const tolerance = repeated ? Math.min(1 / 64, gap / 3) : 1 / 64;
+    const hits = [];
+    for (let i = 0; i < sorted.length;) {
+      const start = sorted[i++];
+      while (i < sorted.length && sorted[i] - start <= tolerance) i++;
+      hits.push((start + sorted[i - 1]) / 2);
+    }
+    return hits;
+  }
+
   function sketchGroups(marks) {
     const valid = (marks || []).filter(m => m && colors.has(m.color) && Number.isFinite(m.x) && Number.isFinite(m.y));
     if (!valid.length) return [];
@@ -35,23 +52,22 @@
       minY = Math.min(minY, y); maxY = Math.max(maxY, y);
     }
     const streams = new Map();
-    for (const {color, x, y} of valid) {
-      if (!streams.has(color)) streams.set(color, []);
-      streams.get(color).push({
-        x: maxX === minX ? 0 : (x - minX) / (maxX - minX),
-        y: maxY === minY ? 0.5 : (y - minY) / (maxY - minY)
-      });
+    for (const point of valid) {
+      if (!streams.has(point.color)) streams.set(point.color, []);
+      streams.get(point.color).push(point);
     }
     return Array.from(streams, ([color, points]) => {
-      points.sort((a, b) => a.x - b.x);
-      const hits = [];
-      for (const point of points) {
-        const last = hits.at(-1);
-        if (last && point.x - last.x <= 0.004) continue; // one horizontal onset for a vertical stroke
-        hits.push(point);
-      }
-      return { color, hits, height: median(points.map(p => p.y)) };
-    }).sort((a, b) => a.hits.length - b.hits.length || b.height - a.height || a.hits[0].x - b.hits[0].x);
+      const hits = onsets(points.map(p => maxX === minX ? 0 : (p.x - minX) / (maxX - minX)));
+      // One row of dots has no high/low role information. Normalizing tiny
+      // pointer noise to the full height would swap voices on an identical row.
+      const height = maxY - minY < 0.006 ? 0.5 : (median(points.map(p => p.y)) - minY) / (maxY - minY);
+      return { color, hits, height };
+    }).sort((a, b) => {
+      if (a.hits.length !== b.hits.length) return a.hits.length - b.hits.length;
+      if (a.height !== b.height) return b.height - a.height;
+      for (let i = 0; i < a.hits.length; i++) if (a.hits[i] !== b.hits[i]) return a.hits[i] - b.hits[i];
+      return 0;
+    });
   }
 
   function findPulse(groups) {
@@ -62,8 +78,8 @@
       if (hits.length < 4 || hits.length > 12) continue;
       for (let i = 0; i + 3 < hits.length; i++) {
         for (let j = i + 3; j < Math.min(i + 6, hits.length); j++) {
-          const start = hits[i].x, period = (hits[j].x - start) / 3;
-          const distance = beat => Math.min(...hits.map(h => Math.abs((h.x - start) / period - beat)));
+          const start = hits[i], period = (hits[j] - start) / 3;
+          const distance = beat => Math.min(...hits.map(h => Math.abs((h - start) / period - beat)));
           const error = Math.max(distance(1), distance(2));
           if (error > 0.19) continue;
           // Six or more consecutive marks at this rate suggest a fast repeated part.
@@ -72,7 +88,7 @@
           let inside = 0, total = 0;
           for (const other of groups) {
             for (const hit of other.hits) {
-              const beat = (hit.x - start) / period;
+              const beat = (hit - start) / period;
               if (beat >= -0.22 && beat < 4) inside++;
               total++;
             }
@@ -86,12 +102,45 @@
     return best;
   }
 
+  function sharedFrame(groups) {
+    const times = onsets(groups.flatMap(group => group.hits));
+    const count = times.length;
+    if ([4, 8, 16].includes(count)) {
+      const gap = (times[count - 1] - times[0]) / (count - 1);
+      if (times.every((x, i) => Math.abs(x - times[0] - i * gap) < 0.2 * gap)) {
+        return { start: times[0], period: gap * count / 4 };
+      }
+    }
+    // Where a regular shared meter is ambiguous, retain the order and use
+    // the full measure for the complete sketch, ending on the last sixteenth.
+    return { start: times[0] ?? 0, period: ((times.at(-1) ?? 0) - (times[0] ?? 0)) / 3.75 || 1 };
+  }
+
   function analyze(marks) {
     const groups = sketchGroups(marks);
     const pulse = findPulse(groups);
+    let frame = pulse;
+    if (pulse) {
+      // Ignore isolated stray dots in an established part, but a phrase
+      // drawn before or after another part must still participate in timing.
+      for (const group of groups) {
+        const before = [], inside = [], after = [];
+        for (const x of group.hits) {
+          const beat = (x - pulse.start) / pulse.period;
+          if (beat < -0.24) before.push(x);
+          else if (beat >= 4.18) after.push(x);
+          else inside.push(x);
+        }
+        const keepBefore = before.length >= 2 || inside.length === 0;
+        const keepAfter = after.length >= 2 || inside.length === 0;
+        if (keepBefore && before.length || keepAfter && after.length) frame = null;
+        group.hits = [...(keepBefore ? before : []), ...inside, ...(keepAfter ? after : [])];
+      }
+    }
+    const fourOnFloor = !!frame;
+    frame = frame || sharedFrame(groups);
     for (const group of groups) {
-      const phases = group.hits.map(h => (h.x - (pulse?.start ?? 0)) / (pulse?.period ?? 0.25))
-        .filter(p => p >= -0.24 && p < 4.18);
+      const phases = group.hits.map(x => (x - frame.start) / frame.period);
       const gaps = phases.slice(1).map((p, i) => p - phases[i]);
       const gap = gaps.length ? median(gaps) : 4;
       group.count = phases.length;
@@ -105,7 +154,14 @@
         if (nearest >= 0 && nearest < 4 && Math.abs(phase - nearest) <= 0.21) group.accents[nearest] = 1;
       }
     }
-    return { groups, pulse: pulse?.group ?? null };
+    // In a two-part exchange, the interleaved timing supplies the roles
+    // even when the marks lie on the same row or the colors are exchanged.
+    let alternatingKick = null;
+    if (groups.length === 2 && groups.every(group => group.count === 2)) {
+      const backbeat = groups.some(group => group.cues[0] === 4 && group.cues[1] === 12);
+      if (backbeat) alternatingKick = groups.find(group => group.cues[0] === 0 && group.cues[1] === 8);
+    }
+    return { groups, pulse: pulse?.group ?? null, fourOnFloor, alternatingKick };
   }
 
   function roleScore(group, note, sketch) {
@@ -118,6 +174,9 @@
   }
 
   function assignRoles(sketch) {
+    if (sketch.alternatingKick) {
+      return Object.fromEntries(sketch.groups.map(group => [group.color, group === sketch.alternatingKick ? 36 : 38]));
+    }
     let bestScore = -Infinity, mapping = {};
     function assign(index, available, current, score) {
       if (index === sketch.groups.length) {
@@ -193,7 +252,7 @@
       let sameTime = 0, voiceCoverage = 0, guideHits = 0, weakBeats = 0, eligible = false;
       for (const [id, events] of cells) {
         const { note, step } = events[0];
-        if (!accepts || accepts(step, note)) eligible = true;
+        if (!eligible && (!accepts || events.some(accepts))) eligible = true;
         if (wanted.has(id)) {
           matched[Math.floor(step / 8)]++;
           voiceCoverage += 1 / perVoice.get(note);
@@ -226,7 +285,8 @@
     mapping = mapping || assignRoles(sketch);
     const layers = new Map(sketch.groups.map(group => [mapping[group.color], group]));
     const density = unit(direction.density), tension = unit(direction.tension);
-    const floor = sketch.pulse !== null && mapping[sketch.pulse.color] === 36;
+    const floor = sketch.fourOnFloor && mapping[sketch.pulse.color] === 36;
+    const alternating = sketch.alternatingKick && layers.get(36) === sketch.alternatingKick && layers.has(38);
     const hats = layers.get(42);
     const fine = hats?.division === 4;
     const emphasis = layers.get(38)?.accents || [0, 0, 0, 0];
@@ -267,26 +327,30 @@
           const beat = Math.floor(step / 4), phase = step % 4;
           const pulseKick = note === 36 && floor && phase === 0;
           const backbeat = note === 38 && step % 8 === 4;
-          let hits = donor?.get(key(step, note));
-          // A quiet recorded grace note is not the four-on-the-floor downstroke.
-          if (pulseKick && hits && !hits.some(hit => hit.velocity >= 78)) hits = null;
+          const accent = pulseKick || (alternating && (backbeat || (note === 36 && step % 8 === 0)));
           const pickupKick = floor && note === 36 && !pulseKick;
-          if (pickupKick && hits?.some(hit => hit.velocity >= 78)) hits = null;
+          const support = alternating && !accent && (note !== 42 || phase !== 0);
+          let hits = donor?.get(key(step, note));
+          // Keep a performed cell at its original dynamics or use the local voice.
+          // In an alternating phrase the answers and calls both outrank ghost notes.
+          if (accent && hits && !hits.some(hit => hit.velocity >= (alternating ? 84 : 78))) hits = null;
+          if ((pickupKick || support) && hits?.some(hit => hit.velocity > (support ? 72 : 77))) hits = null;
           let score = meter(note, step) + (hits ? 0.85 : 0) + random() * 0.24;
           if (layers.get(note)?.cues.includes(step)) score += 0.48;
-          if (pulseKick || backbeat || (note === 36 && step === 0)) score += 5;
+          if (accent || backbeat || (note === 36 && step === 0)) score += 5;
           if (note === 42 && floor && phase === 2) score += 0.34;
           if (phase === 3) score += tension * 0.35 + (emphasis[beat] ? 0.34 : 0);
           if (variation === 1 && phase === 2 || variation === 2 && phase === 3) score += 0.32;
-          options.push({ step, hits, score, pulseKick, pickupKick });
+          options.push({ step, hits, score, accent, pickupKick, support });
         }
         options.sort((a, b) => b.score - a.score);
-        for (const { step, hits, pulseKick, pickupKick } of options.slice(0, targets[i])) {
+        for (const { step, hits, accent, pickupKick, support } of options.slice(0, targets[i])) {
           if (hits) events.push(...copyHits(hits, step));
           else {
             const lift = emphasis[Math.floor(step / 4)] ? 7 : 0;
             let level = velocity(note, step, tension, lift + (random() - 0.5) * 12);
-            if (pulseKick) level = Math.round(91 + 18 * tension + lift);
+            if (accent) level = Math.round(91 + 18 * tension + lift);
+            if (support) level = Math.min(72, Math.round(level * 0.68));
             if (pickupKick) level = Math.round(53 + 18 * tension);
             events.push({ step, note, velocity: level });
           }
@@ -339,16 +403,23 @@
     const cells = new Map(), required = new Set();
     const query = context.filter(e => !mask(e.step) || !notes.includes(e.note));
     function addTake(type, lo, hi, shift, choice) {
-      const accepts = (step, note) => step + shift >= lo && step + shift < hi && notes.includes(note);
+      // A cell can contain both an early pickup outside the selection and a
+      // later flam inside. Qualify the take and copy each strike by its audible onset.
+      const accepts = hit => {
+        const step = hit.step + shift;
+        return step >= lo && step < hi && notes.includes(hit.note)
+          && (kind !== 'fill' || mask(step + (hit.offset ?? 0)));
+      };
       const matches = matchTakes(type, query, direction, accepts);
       if (!matches.length) return false;
       const take = matches[Math.abs(choice) % Math.min(4, matches.length)];
       const keys = [];
       for (const hits of take.cells.values()) {
-        const { step, note } = hits[0];
-        if (!accepts(step, note)) continue;
+        const usable = hits.filter(accepts);
+        if (!usable.length) continue;
+        const { step, note } = usable[0];
         const id = key(step + shift, note);
-        cells.set(id, hits);
+        cells.set(id, usable);
         keys.push(id);
       }
       // Give even a sparse one-cell edit a performed hit when its chosen take contains one.

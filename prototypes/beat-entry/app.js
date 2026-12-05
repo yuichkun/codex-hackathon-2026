@@ -39,18 +39,26 @@
   const library = window.beatPerformances;
   const examplesTitle = examplesButton.title;
   let fileKind = 'beat';
+  let importNotice = 0;
+  const pendingFiles = new Map();
 
   function libraryChanged() {
-    importStatus.hidden = true;
     if (editor.open && !editMode && current() && sketchIsConfirmed(current())) updateCandidates();
   }
 
-  function showImportError(message) {
+  function resetImportNotice() {
+    importStatus.hidden = true;
+    return ++importNotice;
+  }
+
+  function showImportError(notice, message) {
+    if (notice !== importNotice || !editor.open) return;
     importStatus.textContent = message;
     importStatus.hidden = false;
   }
 
   examplesButton.addEventListener('click', async () => {
+    const notice = resetImportNotice();
     examplesButton.disabled = true;
     examplesButton.setAttribute('aria-busy', 'true');
     try {
@@ -70,7 +78,7 @@
       });
       libraryChanged();
     } catch {
-      showImportError('実演例を取得できませんでした。もう一度試すか、フォルダからMIDIを読み込んでください。');
+      showImportError(notice, '実演例を取得できませんでした。もう一度試すか、フォルダからMIDIを読み込んでください。');
     } finally {
       examplesButton.removeAttribute('aria-busy');
       examplesButton.disabled = examplesButton.hasAttribute('data-loaded');
@@ -86,12 +94,15 @@
     const kind = fileKind;
     midiFile.value = '';
     if (!file) return;
+    const notice = resetImportNotice();
+    // A newly selected file with the same name replaces that source in the library.
+    pendingFiles.set(file.name, notice);
     try {
       const bytes = await file.arrayBuffer();
+      if (pendingFiles.get(file.name) !== notice) return;
       const previous = library.getPatterns();
       const undo = library.checkpoint();
       library.importMidi(bytes, { name: file.name, kind });
-      importStatus.hidden = true;
       if (library.getPatterns() === previous) return;
       const previouslyLoaded = importButton.hasAttribute('data-loaded');
       importButton.dataset.loaded = '';
@@ -102,7 +113,9 @@
       });
       libraryChanged();
     } catch {
-      showImportError('このMIDIを読み込めませんでした。4/4拍子で、対応するドラムの打点を含むファイルを選んでください。');
+      showImportError(notice, 'このMIDIを読み込めませんでした。4/4拍子で、対応するドラムの打点を含むファイルを選んでください。');
+    } finally {
+      if (pendingFiles.get(file.name) === notice) pendingFiles.delete(file.name);
     }
   });
 
@@ -127,7 +140,7 @@
 
   function remember(slot, restore) {
     undoStack.push({ slot, restore });
-    // Past edits can hold entire decoded examplesButton. Release old references as the session grows.
+    // Past edits can hold entire decoded samples. Release old references as the session grows.
     if (undoStack.length > 128) undoStack.shift();
   }
 
@@ -161,6 +174,8 @@
     const region = regions.get(slot);
     const focused = document.activeElement?.closest('.lane button,.arr-resize');
     const focusSlot = focused?.dataset.openSlot ?? focused?.dataset.resizeSlot ?? focused?.dataset.playSlot;
+    const focusControl = focused?.hasAttribute('data-resize-slot') ? 'resize'
+      : focused?.hasAttribute('data-play-slot') ? 'play' : 'open';
     if (!region?.events.length) transport.stop('timeline-' + slot);
     timeline.render();
     refreshSong();
@@ -178,7 +193,7 @@
         setMode(editMode && region.applied);
       }
     } else if (!editor.open && focusSlot !== undefined) {
-      timeline.focusSlot(focusSlot);
+      timeline.focusSlot(focusSlot, focusControl);
     }
   }
 
@@ -306,6 +321,7 @@
 
   function openRegion(slot) {
     transport.stop();
+    resetImportNotice();
     activeSlot = slot;
     const region = current();
     editor.showModal();
@@ -317,6 +333,8 @@
   editButton.addEventListener('click', () => setMode(!editMode));
   editor.querySelector('.close').addEventListener('click', () => editor.close());
   editor.addEventListener('close', () => {
+    // The browser queues close. Another region may already be open when it arrives.
+    if (editor.open || activeSlot === null) return;
     if (redraw !== null) cancelAnimationFrame(redraw);
     redraw = null;
     brush.close();

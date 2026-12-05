@@ -7,14 +7,14 @@ const source = readFileSync(require.resolve('../transport.js'), 'utf8');
 const stepDuration = 0.125;
 
 function setup() {
-  const clock = { currentTime: 0 };
+  const clock = Object.assign(new EventTarget(), { currentTime: 0, state: 'running' });
   const calls = [];
   let tick;
-  const window = {
-    addEventListener() {},
+  const window = Object.assign(new EventTarget(), {
     beatDrums: {
       async enableAudio() { return clock; },
       schedule(note, velocity, time) {
+        if (clock.state !== 'running') return null;
         const source = new EventTarget();
         const call = { note, velocity, time, source, stopped: false, ended: false };
         source.stop = () => { call.stopped = true; };
@@ -22,7 +22,7 @@ function setup() {
         return source;
       }
     }
-  };
+  });
   runInNewContext(source, {
     window,
     setInterval(callback) { tick = callback; return 1; },
@@ -45,7 +45,7 @@ function setup() {
   function audibleBefore(end) {
     return calls.filter(hit => !hit.stopped && hit.time < end).sort((a, b) => a.time - b.time);
   }
-  return { transport: window.beatTransport, calls, runThrough, audibleBefore };
+  return { transport: window.beatTransport, window, clock, calls, advance, runThrough, audibleBefore };
 }
 
 function assertPerformance(actual, expected) {
@@ -98,7 +98,7 @@ test('live offset edits crossing the playhead produce each hit once with the app
     [36, 70, 0.225], [38, 101, 0.255], [42, 62, 0.275],
     [38, 101, 0.725], [42, 62, 0.775], [36, 52, 0.825]
   ]);
-  assert.equal(calls.filter(hit => hit.note === 42).length, 2, 'unaffected sources were left scheduled');
+  assert.equal(calls.filter(hit => hit.note === 42 && hit.time < 0.86).length, 2, 'unaffected sources were left scheduled');
 });
 
 test('an offset-only edit reschedules an upcoming loop pickup at its new performed time', async () => {
@@ -134,4 +134,67 @@ test('a same-note flam keeps both offsets and both velocities', async () => {
   assertPerformance(audibleBefore(0.32), [
     [38, 40, 0.025 + 1.77 * stepDuration], [38, 101, 0.025 + 2.17 * stepDuration]
   ]);
+});
+
+test('removing the leading hit of a flam during audition keeps its unchanged trailing hit', async () => {
+  const { transport, calls, runThrough, audibleBefore } = setup();
+  const lead = { step: 2, note: 38, velocity: 60, offset: -0.4 };
+  const tail = { step: 2, note: 38, velocity: 110, offset: 0.4 };
+  await transport.play('edit', [lead, tail], 4);
+  runThrough(0.25);
+  transport.update('edit', [tail], 4);
+  runThrough(0.39);
+  assertPerformance(audibleBefore(0.4), [[38, 60, 0.225], [38, 110, 0.325]]);
+  assert.equal(calls.filter(hit => hit.time < 0.4 && hit.velocity === 110).length, 1);
+});
+
+test('edits made while the audio clock is suspended are scheduled on resume', async () => {
+  const { transport, clock, advance, calls, runThrough, audibleBefore } = setup();
+  await transport.play('edit', [{ step: 2, note: 38, velocity: 60 }], 4);
+  runThrough(0.215);
+  clock.state = 'suspended';
+  clock.dispatchEvent(new Event('statechange'));
+  transport.update('edit', [{ step: 2, note: 36, velocity: 110 }], 4);
+  advance(clock.currentTime);
+  clock.state = 'running';
+  clock.dispatchEvent(new Event('statechange'));
+  runThrough(0.4);
+  assertPerformance(audibleBefore(0.4), [[36, 110, 0.275]]);
+  assert.ok(calls.find(hit => hit.note === 38).stopped);
+});
+
+test('the audio clock carries the loop through a brief foreground main-thread stall', async () => {
+  const { transport, advance, audibleBefore } = setup();
+  const events = [0, 1, 2, 3].map(step => ({ step, note: 42, velocity: 65 }));
+  await transport.play('edit', events, 4);
+  advance(0.06);
+  advance(0.44);
+  assertPerformance(audibleBefore(0.44), [
+    [42, 65, 0.025], [42, 65, 0.15], [42, 65, 0.275], [42, 65, 0.4]
+  ]);
+});
+
+test('replacing and undoing a sample changes the next hit while keeping ringing and other voices', async () => {
+  const { transport, window, calls, runThrough, audibleBefore } = setup();
+  const schedule = window.beatDrums.schedule;
+  let kick = 'bundled';
+  window.beatDrums.schedule = (note, velocity, time) => {
+    const source = schedule(note, velocity, time);
+    source.sound = note === 36 ? kick : 'hat';
+    return source;
+  };
+  const events = [0, 1, 2].flatMap(step => [36, 42].map(note => ({ step, note, velocity: 90 })));
+  await transport.play('edit', events, 4);
+  runThrough(0.06);
+  function setKick(sound) {
+    kick = sound;
+    window.dispatchEvent(new CustomEvent('beat-entry:sample-replaced', { detail: { note: 36 } }));
+  }
+  setKick('replacement');
+  runThrough(0.20);
+  setKick('bundled');
+  runThrough(0.32);
+  const kicks = audibleBefore(0.32).filter(hit => hit.note === 36);
+  assert.deepEqual(kicks.map(hit => hit.source.sound), ['bundled', 'replacement', 'bundled']);
+  assert.equal(calls.filter(hit => hit.note === 42 && hit.time < 0.32).length, 3);
 });

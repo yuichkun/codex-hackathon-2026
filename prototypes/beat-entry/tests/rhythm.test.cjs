@@ -210,3 +210,128 @@ test('editing the last beat of bar four preserves the early pickup and rejects n
   assert.deepEqual(performed, [{ ...good, step: 60 }]);
   assert.ok(performed.every(inside));
 });
+
+function fixtureTake(id, voices, offset) {
+  return {
+    id, kind: 'beat',
+    events: voices.flatMap(([note, steps]) => steps.map(step => ({ note, step, offset, velocity: 99 })))
+  };
+}
+
+test('alternating two colors establishes a common pulse without implying four kicks', t => {
+  const correct = fixtureTake('beat-for-beat', [[36, [0, 8]], [38, [4, 12]]], .125);
+  const stretched = fixtureTake('stretched', [[36, [0, 11]], [38, [5, 15]]], .375);
+  browserWindow.beatPerformances = { getPatterns: () => [stretched, correct] };
+  t.after(() => { delete browserWindow.beatPerformances; });
+  const marks = [...stroke('red', .65, [0, 8]), ...stroke('blue', .35, [4, 12])];
+  const candidate = rhythm.generate(marks, { density: 0, tension: .5 })[0];
+  assert.deepEqual(candidate.filter(e => e.note === 36), correct.events.filter(e => e.note === 36));
+  assert.deepEqual(candidate.filter(e => e.note === 38), correct.events.filter(e => e.note === 38));
+  const moved = marks.map(m => ({ ...m, x: .40 + .26 * m.x, y: .28 + .47 * m.y }));
+  assert.deepEqual(rhythm.generate(moved, direction), rhythm.generate(marks, direction));
+});
+
+test('a phrase entirely before or after four pulse marks still selects the fitting performed take', t => {
+  t.after(() => { delete browserWindow.beatPerformances; });
+  for (const reversed of [false, true]) {
+    const x = n => reversed ? 1 - n : n;
+    const line = (color, y, times) => times.map(time => ({ color, y, x: x(time) }));
+    const marks = line('red', .73, [.55, .65, .75, .85]);
+    const kick = reversed ? [0, 2, 4, 5] : [10, 11, 13, 15];
+    const tight = fixtureTake('tight', [[36, kick], [42, reversed ? [13, 14, 15] : [0, 1, 2]]], .1);
+    const spaced = fixtureTake('spaced', [[36, kick], [42, reversed ? [8, 10, 15] : [0, 5, 7]]], .3);
+    browserWindow.beatPerformances = { getPatterns: () => [spaced, tight] };
+    for (const [times, donor] of [[[.03, .08, .16], tight], [[.03, .32, .43], spaced]]) {
+      const result = rhythm.generate([...marks, ...line('blue', .45, times)], direction)[0];
+      const performed = result.filter(e => e.offset !== undefined);
+      assert.ok(performed.length > 0);
+      assert.ok(performed.every(e => e.offset === donor.events[0].offset));
+    }
+  }
+});
+
+test('overdraw, input order and subpixel height noise preserve the musical interpretation', () => {
+  const kick = stroke('red', .72, [0, 4, 8, 12]);
+  const marks = [...kick, ...stroke('blue', .35, [2, 10])];
+  const overdraw = [.003, .006].flatMap(dx => kick.map(m => ({ ...m, x: m.x + dx })));
+  assert.deepEqual(rhythm.generate([...marks, ...overdraw], direction), rhythm.generate(marks, direction));
+  const shortRoll = Array.from({ length: 16 }, (_, i) => ({ color: 'yellow', y: .25, x: .7 + .005 * i }));
+  const call = [0.05, .15, .25, .35].map(x => ({ color: 'red', y: .7, x }));
+  const withRoll = rhythm.generate([...call, ...shortRoll], direction)[0];
+  assert.deepEqual(withRoll.filter(e => e.note === 42).map(e => e.step), Array.from({ length: 16 }, (_, i) => i));
+
+  const red = stroke('red', .5, [2, 10]), blue = stroke('blue', .5, [2, 6]);
+  const tied = red.concat(blue);
+  assert.deepEqual(rhythm.infer(tied), rhythm.infer(blue.concat(red)));
+  assert.deepEqual(rhythm.generate(tied, direction), rhythm.generate(blue.concat(red), direction));
+  const flat = [...red, ...stroke('blue', .5, [4, 7, 11])];
+  const jitter = flat.map(m => ({ ...m, y: m.y + (m.color === 'red' ? .000001 : 0) }));
+  assert.deepEqual(rhythm.infer(flat), rhythm.infer(jitter));
+  assert.deepEqual(rhythm.generate(flat, direction), rhythm.generate(jitter, direction));
+});
+
+test('a single-cell fill skips outside pickups and falls back to an audible replacement', t => {
+  const selection = { start: 4, end: 5, notes: [38] };
+  const source = [
+    { step: 0, note: 36, velocity: 76 },
+    { step: 4, note: 38, offset: -.27, velocity: 108 },
+    { step: 4, note: 42, offset: .1, velocity: 51 },
+    { step: 5, note: 38, offset: 0, velocity: 72 }
+  ];
+  const outside = { step: 4, note: 38, offset: -.2, velocity: 100 };
+  const audible = { step: 4, note: 38, offset: .1, velocity: 107 };
+  const patterns = [{ kind: 'fill', events: [outside] }];
+  browserWindow.beatPerformances = { getPatterns: () => patterns };
+  t.after(() => { delete browserWindow.beatPerformances; });
+  const inside = e => {
+    const onset = e.step + (e.offset ?? 0);
+    return e.note === 38 && e.step === 4 && onset >= 4 && onset < 5;
+  };
+  for (const seed of [0, 1, 2, 3]) {
+    const result = rhythm.inpaint(source, selection, direction, seed);
+    assert.deepEqual(result.filter(e => !inside(e)), source);
+    assert.equal(result.filter(inside).length, 1);
+    assert.equal(result.find(inside).offset, undefined);
+  }
+  patterns.push({ kind: 'beat', events: [audible] });
+  const withBeat = rhythm.inpaint(source, selection, direction, 0);
+  assert.deepEqual(withBeat.filter(e => !inside(e)), source);
+  assert.deepEqual(withBeat.filter(inside), [audible]);
+});
+
+test('all three alternating suggestions keep the kick and snare dialogue above performed pickups', t => {
+  const takes = [0, 1, 2].map(i => {
+    const hit = (step, note, velocity, offset = .06 + .02 * i) => ({ step, note, velocity, offset });
+    return { id: 'adversarial-' + i, kind: 'beat', events: [
+      hit(0, 36, i === 1 ? 55 : 101), hit(8, 36, i === 2 ? 38 : 96), hit(6, 36, 97),
+      hit(4, 38, 49), hit(12, 38, 34, -.12), hit(12, 38, 105), hit(10, 38, 118),
+      hit(2, 42, 119), hit(6, 42, 67)
+    ] };
+  });
+  browserWindow.beatPerformances = { getPatterns: () => takes };
+  t.after(() => { delete browserWindow.beatPerformances; });
+  const input = [...stroke('red', .25, [0, 8]), ...stroke('blue', .72, [4, 12])];
+  const recolored = input.map(p => ({ ...p, color: p.color === 'red' ? 'blue' : 'yellow' }));
+  assert.deepEqual(rhythm.infer(input), { red: 36, blue: 38 });
+  assert.deepEqual(rhythm.infer(recolored), { blue: 36, yellow: 38 });
+  for (const pad of [direction, {density: 0, tension: 0}, {density: 1, tension: 1}]) {
+    const patterns = rhythm.generate(input, pad);
+    assert.deepEqual(rhythm.generate(recolored, pad), patterns);
+    assert.equal(patterns.length, 3);
+    for (const events of patterns) {
+      const peak = (note, step) => Math.max(...events.filter(e => e.note === note && e.step === step).map(e => e.velocity));
+      const weakestAccent = Math.min(peak(36, 0), peak(36, 8), peak(38, 4), peak(38, 12));
+      assert.ok(weakestAccent >= 84);
+      const support = events.filter(e => e.note === 36 ? e.step % 8 !== 0
+        : e.note === 38 ? e.step % 8 !== 4 : e.step % 4 !== 0);
+      assert.ok(support.every(e => e.velocity <= weakestAccent - 12));
+      const flam = events.filter(e => e.note === 38 && e.step === 12);
+      assert.deepEqual(flam.map(e => e.velocity), [34, 105]);
+      assert.equal(flam[0].offset, -.12);
+      for (const hit of events.filter(e => e.offset !== undefined)) {
+        assert.ok(takes.some(take => take.events.some(source => source.note === hit.note && source.step === hit.step
+          && source.offset === hit.offset && source.velocity === hit.velocity)));
+      }
+    }
+  }
+});

@@ -34,8 +34,15 @@
     const owner = slot => 'timeline-' + slot;
     const label = slot => (slot + 1) + '小節目';
 
-    function focusSlot(slot) {
-      lane.querySelector('[data-open-slot="' + slot + '"]')?.focus({ preventScroll: true });
+    function focusSlot(slot, control = 'open') {
+      if (slot == null) return;
+      const preferred = lane.querySelector('[data-' + control + '-slot="' + slot + '"]');
+      if (preferred) return preferred.focus({ preventScroll: true });
+      // Undoing a shrink can put the previously focused bar inside another clip.
+      for (let start = Number(slot); start >= 0; start--) {
+        const open = lane.querySelector('[data-open-slot="' + start + '"]');
+        if (open) return open.focus({ preventScroll: true });
+      }
     }
 
     function maxBars(slot) {
@@ -204,8 +211,8 @@
           clip.classList.add('has-notes');
           open.append(drawPattern(region.events, bars));
           addPlayControl(clip, start, region);
-          addResizeControl(clip, start, region);
         }
+        if (region.applied || region.events?.length) addResizeControl(clip, start, region);
         content.append(clip);
         slot += bars;
       }

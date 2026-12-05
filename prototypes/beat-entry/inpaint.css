@@ -6,6 +6,7 @@
 }
 .inpaint[hidden], .inpaint [hidden] { display: none; }
 .inpaint-tools { display: flex; align-items: center; gap: 3px; margin-bottom: 8px; }
+.inpaint-sample-status { margin: 0 0 8px; font: 13px system-ui, sans-serif; }
 .inpaint-tools button, .inpaint-lane-key {
   display: grid;
   place-items: center;
@@ -28,7 +29,7 @@
 }
 .inpaint-tools button[aria-pressed="true"] { background: var(--ink, #222221); color: #fff; }
 .inpaint-tools .inpaint-regenerate { margin-left: 6px; border-color: var(--line, #c8c8c5); }
-.inpaint-tools .inpaint-regenerate:disabled { opacity: .35; cursor: default; }
+.inpaint-tools :is(.inpaint-regenerate, .inpaint-play):disabled { opacity: .35; cursor: default; }
 .inpaint-tools .inpaint-play { margin-left: auto; }
 .inpaint-play svg { fill: currentColor; }
 .inpaint-panel {
