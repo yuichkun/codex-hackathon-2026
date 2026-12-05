@@ -49,6 +49,27 @@ function recordingEngine(kind: EngineConnection['kind']) {
   };
 }
 
+async function recordNewTake() {
+  const engine = recordingEngine('fake');
+  const app = createAppState(createBrowserHost(), () => engine.connection);
+  await app.loaded;
+  app.selectRecordTrack('t2');
+  const selection = { ...app.session.value.selection, range: { start: 0, length: 480 } };
+  app.setSession({ selection });
+  app.record(true);
+  engine.emit({
+    ev: 'midiIn',
+    track: 't2',
+    ticks: 0,
+    message: { type: 'noteOn', pitch: 72, velocity: 96 },
+  });
+  app.stop();
+  engine.emit({ ev: 'position', ticks: 480, playing: false });
+  const take = app.focusedRegion.value!;
+  expect(take.notes[0]?.pitch).toBe(72);
+  return { app, selection, take };
+}
+
 function listeningEditor(host = createBrowserHost()) {
   const serveTools = vi.fn<HostAi['serveTools']>();
   const ai: HostAi = {
@@ -298,24 +319,7 @@ describe('app-state', () => {
   });
 
   it('returns to the previous piano roll when undo removes the focused take', async () => {
-    const engine = recordingEngine('fake');
-    const app = createAppState(createBrowserHost(), () => engine.connection);
-    await app.loaded;
-    app.selectRecordTrack('t2');
-    const selection = { ...app.session.value.selection, range: { start: 0, length: 480 } };
-    app.setSession({ selection });
-    app.record(true);
-    engine.emit({
-      ev: 'midiIn',
-      track: 't2',
-      ticks: 0,
-      message: { type: 'noteOn', pitch: 72, velocity: 96 },
-    });
-    app.stop();
-    engine.emit({ ev: 'position', ticks: 480, playing: false });
-    const take = app.focusedRegion.value;
-    expect(take?.notes[0]?.pitch).toBe(72);
-
+    const { app, selection } = await recordNewTake();
     expect(app.undo()).toBe(true);
     expect(app.focusedRegion.value?.id).toBe('r2');
     expect(app.session.value.selection).toEqual(selection);
@@ -328,6 +332,27 @@ describe('app-state', () => {
     expect(app.session.value.selection.regions).toEqual(['r1']);
     app.dispose();
   });
+
+  it.each(['take', 'existing part'])(
+    'keeps the selected score parts on recording undo with focus on the %s',
+    async (focus) => {
+      const { app, take } = await recordNewTake();
+      app.toggleScorePart('r1');
+      if (focus === 'existing part') {
+        app.toggleScorePart(take.id);
+        app.toggleScorePart(take.id);
+      }
+      expect(app.focusedRegion.value?.id).toBe(focus === 'take' ? take.id : 'r1');
+      expect(app.scoreRegions.value.map((region) => region.id)).toEqual(['r1', take.id]);
+
+      expect(app.undo()).toBe(true);
+      expect(app.focusedRegion.value?.id).toBe('r1');
+      expect(app.session.value.selection).toMatchObject({ tracks: ['t1'], regions: ['r1'] });
+      expect(app.scoreRegions.value.map((region) => region.id)).toEqual(['r1']);
+      expect(app.session.value.armedTrack).toBe('t2');
+      app.dispose();
+    },
+  );
 
   it('opens a saved song and writes later edits back through the host', async () => {
     const host = createBrowserHost();
