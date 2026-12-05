@@ -1,10 +1,18 @@
 // Keep the library builds and the derived notes of skill regions in sync with the store.
 // Undo and redo already carry their generated notes in the store's snapshots.
 import type { Store } from '../core/ops.ts';
-import type { NoteRegion, Project, Region, RegionId } from '../core/schema.ts';
+import type {
+  AudioRef,
+  AudioSlice,
+  NoteRegion,
+  Project,
+  Region,
+  RegionId,
+} from '../core/schema.ts';
 import { surroundingNotes } from '../core/surroundings.ts';
 import type { BuiltSkill, HostSkills } from '../host/api.ts';
 import { buildSkillInput } from './input.ts';
+import type { SkillSample } from './kit.ts';
 import type { SkillRuntime } from './runtime.ts';
 import type { SkillDescription } from './worker.ts';
 
@@ -46,10 +54,18 @@ function hasCircularMaterial(region: RegionId, byId: Map<RegionId, Region>): boo
   return source?.kind === 'skill' && source.material.some(reachesRegion);
 }
 
+/** The sample library, as whoever attaches the runtime connects it. */
+export interface SkillSamples {
+  list(): Promise<SkillSample[]>;
+  /** Brings the sample into the project (once) and says how to refer to it. Null when it is gone. */
+  audio(id: string): Promise<AudioRef | null>;
+}
+
 export function attachSkills(
   store: Store,
   runtime: SkillRuntime,
   skills: HostSkills,
+  samples?: SkillSamples,
 ): AttachedSkills {
   const builds = new Map<string, Build>();
   const catalog = new Map<string, SkillDescription>();
@@ -92,7 +108,28 @@ export function attachSkills(
     }
     try {
       const data = buildSkillInput(project, id, description.controls);
+      if (samples) data.samples = await samples.list().catch(() => []);
       const output = await runtime.run(name, data);
+      const slices: AudioSlice[] = [];
+      let missing = 0;
+      for (const piece of samples ? (output.audio ?? []) : []) {
+        const audio = await samples!.audio(piece.sample).catch(() => null);
+        if (!audio) {
+          missing += 1;
+          continue;
+        }
+        slices.push({
+          audio,
+          at: piece.at,
+          length: piece.length,
+          offsetSec: piece.offsetSec ?? 0,
+          gainDb: piece.gainDb ?? 0,
+        });
+      }
+      if (missing > 0) {
+        const warning = `${missing} sample ${missing === 1 ? 'piece was' : 'pieces were'} left out: the sample is not in the library.`;
+        output.note = output.note ? `${output.note} ${warning}` : warning;
+      }
       if (inputs.get(id) !== dependencies) return;
       const previousPath = generatingPath;
       // A newer independent edit can revisit an ancestor while this worker is running.
@@ -105,6 +142,7 @@ export function attachSkills(
               region: id,
               notes: output.notes,
               controllers: output.controllers,
+              ...(slices.length > 0 && { slices }),
             },
           ],
           author: { kind: 'skill', region: id },

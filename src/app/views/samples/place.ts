@@ -1,12 +1,15 @@
 // Import catalog audio into the active project and place it as one undoable edit.
 // Both the sample browser and the AI use this path; only the host resolves a catalog ID.
 import type { Author, Store } from '../../../core/ops.ts';
+import type { AudioRef } from '../../../core/schema.ts';
 import { secondsToTicks } from '../../../core/time.ts';
 import type { HostApi, HostSamples } from '../../../host/api.ts';
 
 export interface SampleActions {
   list: HostSamples['list'];
   place(id: string, track: string, start: number, author: Author): Promise<string>;
+  /** Brings a sample into the project, once per sample and project folder. Null when it is unknown. */
+  audio(id: string): Promise<AudioRef | null>;
 }
 
 export function createSampleActions(
@@ -16,8 +19,41 @@ export function createSampleActions(
 ): SampleActions | undefined {
   const samples = host.samples;
   if (!samples) return;
+  const imported = new Map<string, Promise<AudioRef | null>>();
+  async function bring(id: string, folder: string): Promise<AudioRef | null> {
+    const sample = (await samples!.list()).find((item) => item.id === id);
+    if (!sample) return null;
+    const base = sample.path.split('/').at(-1) ?? '';
+    const dot = base.lastIndexOf('.');
+    const stem = base
+      .slice(0, dot)
+      .replace(/[^\p{L}\p{M}\p{N} _-]/gu, '_')
+      .trim();
+    const ext = base.slice(dot + 1).toLowerCase();
+    if (!['wav', 'wave', 'aif', 'aiff', 'aifc', 'mp3'].includes(ext)) return null;
+    const audio = await host.storage.importAudio(folder, {
+      name: `${/^[\p{L}\p{N}_-]/u.test(stem) ? stem : 'sample' + stem}.${ext}`,
+      bytes: await samples!.bytes(sample.id),
+    });
+    const durationSec = audio.durationSec || sample.seconds;
+    return Number.isFinite(durationSec) && durationSec > 0
+      ? { file: audio.file, durationSec }
+      : null;
+  }
   return {
     list: () => samples.list(),
+    audio(id) {
+      const folder = projectFolder();
+      const key = folder + '\n' + id;
+      let pending = imported.get(key);
+      if (!pending) {
+        pending = bring(id, folder).catch(() => null);
+        imported.set(key, pending);
+        // A failed import may be tried again.
+        void pending.then((audio) => audio ?? imported.delete(key));
+      }
+      return pending;
+    },
     async place(id, track, start, author) {
       if (!store.project.tracks.some((item) => item.id === track)) {
         throw new Error('Choose an existing track for the sample.');

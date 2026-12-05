@@ -414,15 +414,34 @@ function editNotes(
   switch (op.op) {
     case 'addNotes':
       return { ...region, notes: [...region.notes, ...newNotes(project, op.notes, region.length)] };
-    case 'replaceNotes':
+    case 'replaceNotes': {
+      const { slices: _previous, ...rest } = region;
+      const slices = (op.slices ?? [])
+        .filter(
+          (slice) =>
+            Number.isFinite(slice.at) &&
+            Number.isFinite(slice.length) &&
+            slice.length > 0 &&
+            slice.at >= 0 &&
+            slice.at < region.length,
+        )
+        .map((slice) => ({
+          audio: { file: slice.audio.file, durationSec: slice.audio.durationSec },
+          at: Math.round(slice.at),
+          length: Math.max(1, Math.round(slice.length)),
+          offsetSec: Number.isFinite(slice.offsetSec) ? Math.max(0, slice.offsetSec) : 0,
+          gainDb: Number.isFinite(slice.gainDb) ? slice.gainDb : 0,
+        }));
       return {
-        ...region,
+        ...rest,
         notes: newNotes(project, op.notes, region.length),
         controllers: copyControllers(
           op.controllers === undefined ? [] : op.controllers,
           region.length,
         ),
+        ...(slices.length > 0 && { slices }),
       };
+    }
     case 'setControllers':
       return { ...region, controllers: copyControllers(op.controllers, region.length) };
     case 'removeNotes':

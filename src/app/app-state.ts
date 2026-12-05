@@ -489,7 +489,24 @@ export function createAppState(
   // Opening a saved project wins over generating the initial fixture's skill regions.
   void loaded.then(() => {
     if (disposed) return;
-    const attached = attachSkills(store, createSkillRuntime(), host.skills);
+    const attached = attachSkills(
+      store,
+      createSkillRuntime(),
+      host.skills,
+      sampleActions && {
+        list: async () =>
+          (await sampleActions.list()).map(({ id, name, seconds, bpm, key, kind, tags }) => ({
+            id,
+            name,
+            seconds,
+            ...(bpm !== undefined && { bpm }),
+            ...(key !== undefined && { key }),
+            ...(kind !== undefined && { kind }),
+            tags,
+          })),
+        audio: (id) => sampleActions.audio(id),
+      },
+    );
     attachment.value = attached;
     attached.subscribe(() => triggerRef(attachment));
     void attached.ready.catch(showError);

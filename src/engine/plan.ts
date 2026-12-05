@@ -41,6 +41,18 @@ function compileTrack(track: Track, audioPath?: (file: string) => string): PlanT
     }
 
     const end = region.start + region.length;
+    // Pieces of sound files a skill placed in the region, cut at the region's end.
+    for (const slice of region.slices ?? []) {
+      const start = region.start + slice.at;
+      if (start >= end) continue;
+      audio.push({
+        file: audioPath ? audioPath(slice.audio.file) : slice.audio.file,
+        start,
+        length: Math.min(slice.length, end - start),
+        offsetSec: slice.offsetSec,
+        gainDb: slice.gainDb,
+      });
+    }
     for (const note of region.notes) {
       if (note.start >= region.length) continue;
       const start = Math.max(0, region.start + note.start + note.startOffset);
