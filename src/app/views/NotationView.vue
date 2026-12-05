@@ -137,6 +137,8 @@ h2 {
 .sheet {
   overflow-x: auto;
   padding: 14px 0;
+  /* The engraving is ink on paper, so a dark display gives it a sheet. */
+  background: var(--score-paper, transparent);
 }
 img {
   display: block;

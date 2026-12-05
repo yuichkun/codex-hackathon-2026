@@ -526,17 +526,18 @@ onBeforeUnmount(() => {
   border: 0;
   border-radius: 0;
   border-bottom: 1px solid var(--line);
-  background: var(--bg);
-  color: var(--muted);
+  background: var(--key-white, var(--bg));
+  color: var(--key-label, var(--muted));
   padding: 0 5px;
   font: 9px var(--mono);
   touch-action: pan-y;
 }
 .piano-key.accidental::before {
+  /* A look can keep the keyboard light on a dark display. */
   content: '';
   position: absolute;
   inset: 0 24px 1px 0;
-  background: var(--fg);
+  background: var(--key-black, var(--fg));
   border-radius: 0 2px 2px 0;
 }
 .piano-key.accidental span {
@@ -544,7 +545,7 @@ onBeforeUnmount(() => {
 }
 .piano-key.tonic {
   font-weight: 700;
-  color: var(--fg);
+  color: var(--key-ink, var(--fg));
   border-bottom-color: var(--muted);
 }
 .piano-key.sounding,
