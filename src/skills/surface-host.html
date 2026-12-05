@@ -1,0 +1,43 @@
+<!doctype html>
+<!-- The opaque-origin document for a skill's custom surface. Its parent supplies the bootstrap. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'nonce-__SURFACE_NONCE__' blob:; style-src 'unsafe-inline'; connect-src 'none'; worker-src 'none'; form-action 'none'; base-uri 'none'"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Skill surface</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body,
+      #surface {
+        width: 100%;
+        min-height: 100%;
+        margin: 0;
+      }
+      body {
+        color: #141414;
+        background: #fff;
+        font:
+          13px system-ui,
+          sans-serif;
+      }
+      button,
+      input,
+      select {
+        font: inherit;
+      }
+    </style>
+  </head>
+  <body>
+    <main id="surface"></main>
+    <script nonce="__SURFACE_NONCE__">
+      __SURFACE_BOOTSTRAP__;
+    </script>
+  </body>
+</html>

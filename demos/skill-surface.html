@@ -1,0 +1,63 @@
+<!doctype html>
+<!-- A standalone demo of the sample skill surface with host-side audio and events. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Candidate audition · Skill surface</title>
+    <style>
+      body {
+        background: var(--panel);
+      }
+      main {
+        width: min(calc(100% - 2rem), 960px);
+        margin: 0 auto;
+        padding: clamp(1rem, 3vw, 2rem) 0;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1rem;
+        margin-bottom: 1rem;
+      }
+      h1 {
+        margin: 0;
+        font-size: clamp(1.5rem, 3vw, 2rem);
+        letter-spacing: -0.045em;
+      }
+      header p {
+        margin: 0.35rem 0 0;
+        color: var(--muted);
+        font: 0.75rem var(--mono);
+      }
+      header button {
+        padding: 0.5rem 0.85rem;
+      }
+      section[aria-labelledby='events-heading'] {
+        margin-top: 1rem;
+        padding: 1rem 1.25rem;
+        background: var(--bg);
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+      }
+      h2 {
+        margin: 0 0 0.5rem;
+        font-size: 0.875rem;
+      }
+      pre {
+        margin: 0;
+        max-height: 8rem;
+        overflow: auto;
+        overflow-wrap: anywhere;
+        white-space: pre-wrap;
+        user-select: text;
+        font: 0.75rem/1.55 var(--mono);
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app" role="presentation">Loading the skill…</div>
+    <script type="module" src="./skill-surface.ts"></script>
+  </body>
+</html>
