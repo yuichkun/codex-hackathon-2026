@@ -174,6 +174,50 @@ describe('createStore', () => {
     expect(received[1]).toMatchObject({ project: { nextId: { n: 14 } } });
   });
 
+  it.each(['before', 'after'] as const)(
+    'attaches delayed skill output to its cause when it arrives %s undoing a rename',
+    (arrival) => {
+      const store = createStore(demoProject);
+      const region = () => store.project.tracks[1]?.regions[0];
+      const events: StoreChange[] = [];
+      store.subscribe((event) => events.push(event));
+      expect(
+        store.commit({
+          author: { kind: 'human' },
+          ops: [{ op: 'setSkill', region: 'r2', values: { density: 3 } }],
+        }).ok,
+      ).toBe(true);
+      expect(store.commit(rename('Alternate take')).ok).toBe(true);
+      const [skillStep, renameStep] = store.history;
+      if (arrival === 'after') expect(store.undo()).toBe(true);
+
+      expect(store.commit(generate).ok).toBe(true);
+      const generated = region();
+      expect(generated).toMatchObject({
+        source: { values: { density: 3 } },
+        notes: [{ id: 'n13', pitch: 62 }],
+        controllers: [{ at: 0, controller: 64, value: 127 }],
+      });
+      expect(events.at(-1)).toMatchObject({ kind: 'project', step: skillStep });
+      if (arrival === 'before') expect(store.undo()).toBe(true);
+      expect(store.project.name).toBe(demoProject.name);
+      expect(region()).toEqual(generated);
+      expect(store.history).toEqual([skillStep]);
+
+      expect(store.undo()).toBe(true);
+      expect(region()).toEqual(demoProject.tracks[1]?.regions[0]);
+      expect(store.history).toEqual([]);
+      expect(store.redo()).toBe(true);
+      expect(store.project.name).toBe(demoProject.name);
+      expect(region()).toEqual(generated);
+      expect(store.redo()).toBe(true);
+      expect(store.project.name).toBe('Alternate take');
+      expect(region()).toEqual(generated);
+      expect(store.history).toEqual([skillStep, renameStep]);
+      expect(store.project.nextId.n).toBe(14);
+    },
+  );
+
   it('keeps initial generated content in the baseline when there is no preceding edit', () => {
     const store = createStore(demoProject);
     expect(store.commit(generate).ok).toBe(true);
@@ -182,6 +226,22 @@ describe('createStore', () => {
     store.commit(rename('With pulse'));
     expect(store.undo()).toBe(true);
     expect(store.project).toEqual(generated);
+  });
+
+  it('keeps asynchronous initial skill output across undo and redo of an unrelated edit', () => {
+    const store = createStore(demoProject);
+    expect(store.commit(rename('Intro')).ok).toBe(true);
+    const events: StoreChange[] = [];
+    store.subscribe((event) => events.push(event));
+    expect(store.commit(generate).ok).toBe(true);
+    const tracks = store.project.tracks;
+    expect(events.at(-1)).toMatchObject({ kind: 'project', step: null });
+    expect(store.undo()).toBe(true);
+    expect(store.project.name).toBe(demoProject.name);
+    expect(store.project.tracks).toEqual(tracks);
+    expect(store.redo()).toBe(true);
+    expect(store.project.name).toBe('Intro');
+    expect(store.project.tracks).toEqual(tracks);
   });
 
   it('delivers an applied edit to other subscribers if one of them throws', () => {
@@ -204,7 +264,9 @@ describe('createStore', () => {
 
   it('applies each drag immediately, coalesces derived writes, and ends grouping at other edits', () => {
     const store = createStore(demoProject);
-    store.commit(rename('During drag', 'drag-1'));
+    const drag = rename('During drag', 'drag-1');
+    drag.ops.push({ op: 'setSkill', region: 'r2', values: { density: 3 } });
+    store.commit(drag);
     expect(store.project.name).toBe('During drag');
     const dragStep = store.history[0];
     store.commit(generate);

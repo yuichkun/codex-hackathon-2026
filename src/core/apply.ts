@@ -641,15 +641,19 @@ function setRegion(project: Project, op: Extract<Op, { op: 'setRegion' }>): void
   if (op.length !== undefined) {
     updated.length = ticks(op.length, 'region length', 1);
     if (updated.kind === 'notes' && updated.length < region.length) {
-      const fits = (note: Note) => note.start + note.length <= updated.length;
+      const noteFits = (note: Note) => note.start + note.length <= updated.length;
+      const controllerFits = (event: ControllerEvent) => event.at < updated.length;
       if (updated.source.kind === 'skill') {
-        // Resizing triggers regeneration; discard derived notes that no longer fit until then.
-        updated.notes = updated.notes.filter(fits);
-      } else if (!updated.notes.every(fits)) {
+        // The runtime will regenerate this region; keep only the content inside its new range.
+        updated.notes = updated.notes.filter(noteFits);
+        updated.controllers = updated.controllers.filter(controllerFits);
+      } else if (!updated.notes.every(noteFits)) {
         reject(
           'invalid',
           'Move or shorten the written notes before shrinking the region past them.',
         );
+      } else if (!updated.controllers.every(controllerFits)) {
+        reject('invalid', 'Move or remove MIDI controller events at or beyond the new region end.');
       }
     }
   }

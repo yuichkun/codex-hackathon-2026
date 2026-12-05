@@ -457,6 +457,38 @@ describe('apply', () => {
     expect(noteRegion(generated, 'r2').notes).toHaveLength(2);
   });
 
+  it('refuses to shrink a manual region past a recorded controller', () => {
+    const lastTick = { ...pedal, at: PPQ - 1 };
+    const boundary = { ...pedal, at: PPQ };
+    const recorded = accepted(demo, [
+      { op: 'replaceNotes', region: 'r1', notes: [], controllers: [lastTick, boundary] },
+    ]).project;
+    const resize = { op: 'setRegion', region: 'r1', length: PPQ } as const;
+    expect(apply(recorded, { author: human, ops: [resize] })).toMatchObject({
+      ok: false,
+      error: { index: 0, code: 'invalid' },
+    });
+    expect(noteRegion(recorded, 'r1').controllers).toEqual([lastTick, boundary]);
+
+    const resized = accepted(recorded, [
+      { op: 'setControllers', region: 'r1', controllers: [lastTick] },
+      resize,
+    ]).project;
+    expect(noteRegion(resized, 'r1')).toMatchObject({ length: PPQ, controllers: [lastTick] });
+  });
+
+  it('drops derived controllers at or beyond the new end while awaiting regeneration', () => {
+    const controllers = [PPQ - 1, PPQ, 3 * PPQ].map((at) => ({ at, controller: 1, value: 127 }));
+    const generated = accepted(
+      demo,
+      [{ op: 'setControllers', region: 'r2', controllers }],
+      runtime,
+    ).project;
+    const resized = accepted(generated, [{ op: 'setRegion', region: 'r2', length: PPQ }]).project;
+    expect(noteRegion(resized, 'r2').controllers).toEqual([controllers[0]]);
+    expect(noteRegion(generated, 'r2').controllers).toEqual(controllers);
+  });
+
   it.each(noteOps)('restricts $op to the owning skill and to note regions', (op) => {
     const seeded = accepted(
       demo,
