@@ -22,7 +22,16 @@ import { PPQ } from '../core/schema.ts';
 import type { PluginInfo } from '../engine/protocol.ts';
 import { getHost } from '../host/index.ts';
 import { createAppState } from './app-state.ts';
+import { releaseRestyleSource } from './render-restyle.ts';
+import {
+  restyleTarget,
+  restyleTransaction,
+  type RestyleIntent,
+  type RestylePhase,
+  type RestyleTarget,
+} from './generate.ts';
 import AiPanel from './views/AiPanel.vue';
+import GeneratePanel from './views/GeneratePanel.vue';
 import PianoRollView from './views/PianoRollView.vue';
 import PluginParams from './views/PluginParams.vue';
 import PluginPicker from './views/PluginPicker.vue';
@@ -34,12 +43,70 @@ import TimelineView from './views/TimelineView.vue';
 import TransportBar from './views/TransportBar.vue';
 import VoiceButton from './views/VoiceButton.vue';
 
-const state = createAppState(getHost());
+const host = getHost();
+const state = createAppState(host);
 const { project, session, focusedRegion, history, canUndo, canRedo, engineKind, error } = state;
-const sampleBrowser = useSampleBrowser(getHost().samples, state.sampleActions, () => session.value);
+const sampleBrowser = useSampleBrowser(host.samples, state.sampleActions, () => session.value);
 const { samples, previewing, error: sampleError } = sampleBrowser;
 const { status, items, busy } = state.ai;
 const editor = ref<HTMLElement>();
+const target = computed(() => restyleTarget(project.value, session.value.selection.regions[0]));
+const activeTarget = ref<RestyleTarget>();
+const restylePhase = ref<RestylePhase>('idle');
+const restyleError = ref('');
+let editorClosed = false;
+
+async function restyleAudio(intent: RestyleIntent) {
+  const generator = host.generate;
+  const selected = target.value;
+  if (!generator || !selected || selected.tooLong || !intent.prompt.trim()) return;
+  if (restylePhase.value === 'rendering' || restylePhase.value === 'generating') return;
+  if (intent.kind === 'repaint' && !selected.repaint) return;
+
+  // The click authorizes this region and project, even if selection changes during inference.
+  const snapshot = project.value;
+  const folder = state.projectFolder;
+  activeTarget.value = selected;
+  restylePhase.value = 'rendering';
+  restyleError.value = '';
+  let source: string | undefined;
+  let failure: unknown;
+  try {
+    await state.loaded;
+    if (editorClosed) return;
+    if (snapshot !== project.value || folder !== state.projectFolder)
+      throw new Error('The project changed. Select the region and try again.');
+    const reservation = await generator.prepareSource(folder, selected.durationSec);
+    source = reservation.source;
+    if (editorClosed) return;
+    await state.renderRestyleSource(snapshot, selected.regionId, reservation.file);
+    if (editorClosed) return;
+    if (snapshot !== project.value || folder !== state.projectFolder)
+      throw new Error('The project changed before sending. Try again.');
+    restylePhase.value = 'generating';
+    const common = { project: folder, source, prompt: intent.prompt };
+    const result = await generator.generate(
+      intent.kind === 'cover'
+        ? { ...common, kind: 'cover', strength: intent.strength, bpm: selected.bpm }
+        : { ...common, kind: 'repaint', ...selected.repaint! },
+    );
+    if (editorClosed) return;
+    if (folder !== state.projectFolder) throw new Error('The project changed during generation.');
+    const placed = state.commit(
+      restyleTransaction(project.value, selected, intent.prompt, result.audio),
+    );
+    if (!placed.ok) throw new Error(placed.error.message);
+    restylePhase.value = 'done';
+  } catch (reason) {
+    failure = reason;
+    restyleError.value = reason instanceof Error ? reason.message : String(reason);
+    restylePhase.value = 'idle';
+  } finally {
+    activeTarget.value = undefined;
+    // The host also retires a source on consumption or expiry.
+    if (source) await releaseRestyleSource(generator, folder, source, failure).catch(() => {});
+  }
+}
 
 const voiceHost = getHost().voice;
 const voiceStatus = ref<Awaited<ReturnType<HostVoice['status']>>>({ state: 'off' });
@@ -163,7 +230,7 @@ const { scoreParts, scoreRegions } = state;
 const NotationView = defineAsyncComponent(() => import('./views/NotationView.vue'));
 
 // The library holds what can be brought into the song.
-const libraries = ['Skills', 'Samples'] as const;
+const libraries = ['Skills', 'Samples', 'Generate'] as const;
 const library = ref<(typeof libraries)[number]>('Skills');
 const libraryOpen = ref(true);
 watch([library, libraryOpen], ([shown, open]) => {
@@ -329,6 +396,7 @@ function onKeyDown(event: KeyboardEvent) {
 
 onMounted(() => window.addEventListener('keydown', onKeyDown));
 onBeforeUnmount(() => {
+  editorClosed = true;
   window.removeEventListener('keydown', onKeyDown);
   state.dispose();
 });
@@ -399,6 +467,14 @@ onBeforeUnmount(() => {
         </button>
       </div>
       <div v-show="libraryOpen" class="library-body">
+        <GeneratePanel
+          v-show="library === 'Generate'"
+          :target="activeTarget ?? target"
+          :available="!!host.generate"
+          :phase="restylePhase"
+          :error="restyleError"
+          @restyle="restyleAudio"
+        />
         <SkillBrowser
           v-show="library === 'Skills'"
           :skills="skills"
@@ -677,6 +753,7 @@ h1 {
 }
 .library {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
   margin: var(--dock-inset) 0 var(--dock-inset) var(--dock-inset);
   background: var(--bg);
@@ -685,9 +762,9 @@ h1 {
 .library-bar {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
   min-height: 41px;
-  padding: 4px 6px 4px 10px;
+  padding: 4px 6px;
   border-bottom: 1px solid var(--line);
 }
 .library-closed .library-bar {
@@ -705,7 +782,8 @@ h1 {
   overflow-y: auto;
 }
 .library-body :deep(.skill-browser),
-.library-body :deep(.sample-browser) {
+.library-body :deep(.sample-browser),
+.library-body :deep(.generate-panel) {
   border: 0;
   border-radius: 0;
 }
@@ -726,6 +804,9 @@ h1 {
   color: var(--muted);
   font-weight: 600;
   white-space: nowrap;
+}
+.library-bar .tabs button {
+  padding-inline: 4px;
 }
 .tabs button:hover {
   color: var(--fg);
