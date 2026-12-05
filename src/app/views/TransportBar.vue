@@ -106,6 +106,8 @@ function toggleLoop() {
         <span class="record-symbol" />
       </button>
     </div>
+    <!-- Where a take lands and how it snaps, supplied by the parent. -->
+    <slot name="record" />
     <div class="readouts">
       <label class="field position">
         <span>Position</span>

@@ -1,4 +1,5 @@
-<!-- Hosts the arrangement, transport, skill controls and note editor for the current project. -->
+<!-- The studio's frame. The arrangement and the assistant stay in place. The library on the
+     left holds what can be brought into the song, and one detail area follows the selection. -->
 <script setup lang="ts">
 import {
   computed,
@@ -6,6 +7,7 @@ import {
   nextTick,
   onBeforeUnmount,
   onMounted,
+  reactive,
   ref,
   watch,
 } from 'vue';
@@ -126,9 +128,11 @@ onBeforeUnmount(() => {
 });
 
 // A tool can create a clip and edit it again before Vue renders either transaction.
+let aiChangedAt = 0;
 watch(
   state.aiChangedRegions,
   async (ids) => {
+    aiChangedAt = performance.now();
     await nextTick();
     for (const id of ids) {
       const clip = editor.value?.querySelector(`[data-region-id="${CSS.escape(id)}"]`);
@@ -150,23 +154,110 @@ const { skills, focusedSkill, focusedSkillStatus, skillPanelEvents } = state;
 const selectedTrack = computed(() =>
   project.value.tracks.find((track) => track.id === session.value.selection.tracks[0]),
 );
+// Selecting a track arms it, so the selected track is where a take lands.
+const recordTrack = computed(() => {
+  const id = session.value.armedTrack ?? session.value.selection.tracks[0];
+  return project.value.tracks.find((track) => track.id === id);
+});
 const { scoreParts, scoreRegions } = state;
-const editorViews = ['Piano roll', 'Notation'] as const;
-const editorView = ref<(typeof editorViews)[number]>('Piano roll');
 const NotationView = defineAsyncComponent(() => import('./views/NotationView.vue'));
+
+// The library holds what can be brought into the song.
+const libraries = ['Skills', 'Samples'] as const;
+const library = ref<(typeof libraries)[number]>('Skills');
+const libraryOpen = ref(true);
+watch([library, libraryOpen], ([shown, open]) => {
+  if (!open || shown !== 'Samples') sampleBrowser.stop();
+});
+
+// One detail area shows the focused region, or else the selected track. Selecting never
+// opens it: a double-click, its own Open button, or a newly placed skill does.
+const detailViews = {
+  skill: ['Controls', 'Piano roll', 'Score'],
+  notes: ['Piano roll', 'Score'],
+  track: ['Instrument and effects'],
+} as const;
+const detailOpen = ref(false);
+const detailHeight = ref<number>();
+const chosenView = reactive<Record<keyof typeof detailViews, string>>({
+  skill: 'Controls',
+  notes: 'Piano roll',
+  track: 'Instrument and effects',
+});
+const subject = computed(() => {
+  const region = focusedRegion.value;
+  if (region) {
+    const track = project.value.tracks.find((item) =>
+      item.regions.some((other) => other.id === region.id),
+    )?.name;
+    return region.source.kind === 'skill'
+      ? {
+          kind: 'skill' as const,
+          label: 'Skill',
+          title: focusedSkill.value?.title ?? region.source.skill,
+          track,
+        }
+      : { kind: 'notes' as const, label: 'Notes', title: region.name || region.id, track };
+  }
+  const track = selectedTrack.value;
+  return track && { kind: 'track' as const, label: 'Track', title: track.name, track: undefined };
+});
+const detailView = computed(() => subject.value && chosenView[subject.value.kind]);
+
+function chooseView(name: string) {
+  if (subject.value) chosenView[subject.value.kind] = name;
+}
+
+// The first click of a double-click has already selected what is under the pointer.
+// The timeline captures the pointer while it drags, so find the element by position.
+function openFromTimeline(event: MouseEvent) {
+  const hit = document.elementFromPoint(event.clientX, event.clientY);
+  if (hit?.closest('[data-region-id], .track-name')) detailOpen.value = true;
+}
+
+function placeSkill(name: string) {
+  state.placeSkill(name);
+  if (focusedRegion.value?.source.kind === 'skill') detailOpen.value = true;
+}
+
+// When the assistant has just made or changed the skill region in focus, show its controls.
+watch([() => session.value.focusedRegion, state.aiChangedRegions], ([focus, changed]) => {
+  if (
+    focus &&
+    changed.includes(focus) &&
+    performance.now() - aiChangedAt < 3000 &&
+    focusedRegion.value?.source.kind === 'skill'
+  )
+    detailOpen.value = true;
+});
+
+function resizeDetail(event: PointerEvent) {
+  const handle = event.currentTarget as HTMLElement;
+  const detail = handle.parentElement;
+  if (!detail || event.button !== 0) return;
+  event.preventDefault();
+  handle.setPointerCapture(event.pointerId);
+  const bottom = detail.getBoundingClientRect().bottom;
+  const move = (moved: PointerEvent) => {
+    detailHeight.value = Math.max(200, Math.min(window.innerHeight - 220, bottom - moved.clientY));
+  };
+  const finish = () => {
+    handle.removeEventListener('pointermove', move);
+    handle.removeEventListener('pointerup', finish);
+    handle.removeEventListener('pointercancel', finish);
+  };
+  handle.addEventListener('pointermove', move);
+  handle.addEventListener('pointerup', finish);
+  handle.addEventListener('pointercancel', finish);
+}
 
 const { plugins } = state;
 const { catalog, statuses, params } = plugins;
-const rackOpen = ref(false);
+const rackOpen = computed(() => detailOpen.value && subject.value?.kind === 'track');
 const scanning = ref(false);
 const selectedSlot = ref<string>();
-const pluginTrack = computed(
-  () =>
-    project.value.tracks.find((track) => track.id === session.value.selection.tracks[0]) ??
-    project.value.tracks[0],
-);
 const pluginSlot = computed(() => {
-  const track = pluginTrack.value;
+  const track = selectedTrack.value;
   if (!track) return;
   return (
     [track.instrument, ...track.effects].find((slot) => slot && slot.id === selectedSlot.value) ??
@@ -197,7 +288,7 @@ function selectPluginTrack(id: string) {
 }
 
 function insertPlugin(info: PluginInfo) {
-  if (pluginTrack.value) selectedSlot.value = plugins.insert(pluginTrack.value.id, info);
+  if (selectedTrack.value) selectedSlot.value = plugins.insert(selectedTrack.value.id, info);
 }
 
 function onKeyDown(event: KeyboardEvent) {
@@ -244,7 +335,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="studio">
+  <div class="studio" :class="{ 'library-closed': !libraryOpen }">
     <header class="project-bar">
       <h1 :title="project.name">{{ project.name }}</h1>
       <TransportBar
@@ -262,153 +353,223 @@ onBeforeUnmount(() => {
         @undo="state.undo"
         @redo="state.redo"
         @save="state.save"
-      />
-    </header>
-    <main ref="editor">
-      <div class="record-settings" role="group" aria-label="MIDI recording">
-        <label>
-          MIDI recording track
-          <select
-            :value="session.armedTrack ?? ''"
-            :disabled="session.recording"
-            @change="state.selectRecordTrack(($event.target as HTMLSelectElement).value)"
-          >
-            <option disabled value="">Select track</option>
-            <option v-for="track in project.tracks" :key="track.id" :value="track.id">
-              {{ track.name }}
-            </option>
-          </select>
-        </label>
-        <label>
-          Record snap
-          <select v-model="recordGrid" :disabled="session.recording">
-            <option :value="PPQ">1/4</option>
-            <option :value="PPQ / 2">1/8</option>
-            <option :value="PPQ / 4">1/16</option>
-            <option :value="PPQ / 3">1/8 triplet</option>
-          </select>
-        </label>
-      </div>
-      <TimelineView
-        :project="project"
-        :session="session"
-        @transaction="state.commit"
-        @session="state.setSession"
-        @dragover="sampleBrowser.sampleDrag"
-        @drop="sampleBrowser.sampleDrag"
-        @seek="state.seek"
-      />
-      <details
-        class="plugins"
-        @toggle="!($event.currentTarget as HTMLDetailsElement).open && sampleBrowser.stop()"
       >
-        <summary>Samples</summary>
-        <SampleBrowser
-          :samples="samples"
-          :track="selectedTrack?.name"
-          :previewing="previewing"
-          @preview="sampleBrowser.preview"
-          @place="sampleBrowser.place"
-        />
-        <p v-if="sampleError" role="alert">{{ sampleError }}</p>
-      </details>
-      <SkillBrowser :skills="skills" :track="selectedTrack?.name" @place="state.placeSkill" />
-      <SkillPanel
-        v-if="focusedRegion?.source.kind === 'skill'"
-        :key="`skill-${focusedRegion.id}`"
-        :skill="
-          focusedSkill ?? { title: focusedRegion.source.skill, description: '', controls: {} }
-        "
-        :source="focusedRegion.source"
-        :note="focusedSkillStatus?.note"
-        :error="focusedSkillStatus?.error"
-        v-on="skillPanelEvents"
-      />
-      <div class="editor-controls" @keydown.space.stop>
-        <div role="group" aria-label="Note editor view">
-          <button
-            v-for="view in editorViews"
-            :key="view"
-            type="button"
-            :aria-pressed="editorView === view"
-            @click="editorView = view"
-          >
-            {{ view }}
-          </button>
-        </div>
-        <details v-if="editorView === 'Notation' && scoreParts.length">
-          <summary>Score parts</summary>
-          <div class="score-parts">
-            <label v-for="{ track, region } in scoreParts" :key="region.id">
-              <input
-                type="checkbox"
-                :checked="scoreRegions.includes(region)"
-                @change="state.toggleScorePart(region.id)"
-              />
-              {{ track.name }} · {{ region.name || region.id }}
+        <template #record>
+          <div class="record-settings" role="group" aria-label="MIDI recording">
+            <div class="record-field">
+              <span>Records to</span>
+              <strong>{{ recordTrack?.name ?? 'No track' }}</strong>
+            </div>
+            <label class="record-field">
+              <span>Record snap</span>
+              <select v-model="recordGrid" :disabled="session.recording">
+                <option :value="PPQ">1/4</option>
+                <option :value="PPQ / 2">1/8</option>
+                <option :value="PPQ / 4">1/16</option>
+                <option :value="PPQ / 3">1/8 triplet</option>
+              </select>
             </label>
           </div>
-        </details>
+        </template>
+      </TransportBar>
+    </header>
+
+    <aside class="library" aria-label="Library">
+      <div class="library-bar">
+        <div v-if="libraryOpen" class="tabs" role="group" aria-label="Library section">
+          <button
+            v-for="name in libraries"
+            :key="name"
+            type="button"
+            :aria-pressed="library === name"
+            @click="library = name"
+          >
+            {{ name }}
+          </button>
+        </div>
+        <button
+          type="button"
+          class="library-toggle"
+          :aria-expanded="libraryOpen"
+          :aria-label="libraryOpen ? 'Hide library' : 'Show library'"
+          :title="libraryOpen ? 'Hide library' : 'Show library'"
+          @click="libraryOpen = !libraryOpen"
+        >
+          {{ libraryOpen ? '‹' : '›' }}
+        </button>
       </div>
-      <PianoRollView
-        v-if="focusedRegion"
-        v-show="editorView === 'Piano roll'"
-        :key="focusedRegion.id"
-        :project="project"
-        :session="session"
-        :region="focusedRegion"
-        @transaction="state.commit"
-        @session="state.setSession"
-        @audition="state.audition"
-      />
-      <p v-else-if="editorView === 'Piano roll'" class="empty-editor">
-        Select a note region to open the piano roll.
-      </p>
-      <NotationView
-        v-if="editorView === 'Notation'"
-        :project="project"
-        :session="session"
-        :regions="scoreRegions"
-      />
-      <details
-        v-if="pluginTrack"
-        class="plugins"
-        @toggle="rackOpen = ($event.currentTarget as HTMLDetailsElement).open"
-        @keydown.space.stop
+      <div v-show="libraryOpen" class="library-body">
+        <SkillBrowser
+          v-show="library === 'Skills'"
+          :skills="skills"
+          :track="selectedTrack?.name"
+          @place="placeSkill"
+        />
+        <div v-show="library === 'Samples'">
+          <SampleBrowser
+            :samples="samples"
+            :track="selectedTrack?.name"
+            :previewing="previewing"
+            @preview="sampleBrowser.preview"
+            @place="sampleBrowser.place"
+          />
+          <p v-if="sampleError" role="alert" class="library-error">{{ sampleError }}</p>
+        </div>
+      </div>
+    </aside>
+
+    <main ref="editor" class="workspace">
+      <div class="arrangement" @dblclick.capture="openFromTimeline">
+        <TimelineView
+          :project="project"
+          :session="session"
+          @transaction="state.commit"
+          @session="state.setSession"
+          @dragover="sampleBrowser.sampleDrag"
+          @drop="sampleBrowser.sampleDrag"
+          @seek="state.seek"
+        />
+      </div>
+      <section
+        v-if="subject"
+        class="detail"
+        :class="{ open: detailOpen }"
+        :data-kind="subject.kind"
+        :style="detailOpen && detailHeight ? { '--detail-height': detailHeight + 'px' } : undefined"
+        aria-label="Detail"
       >
-        <summary>Track plugins</summary>
-        <PluginPicker
-          :track="pluginTrack"
-          :tracks="project.tracks"
-          :plugins="catalog"
-          :statuses="statuses"
-          :selected-slot="pluginSlot?.id ?? null"
-          :engine-kind="engineKind"
-          :loading="scanning"
-          @track="selectPluginTrack"
-          @insert="insertPlugin"
-          @select="selectedSlot = $event"
-          @open="plugins.open"
-          @remove="plugins.remove(pluginTrack.id, $event)"
-          @refresh="scanPlugins(true)"
-        />
-        <PluginParams
-          v-if="
-            pluginSlot && engineKind === 'native' && statuses[pluginSlot.id]?.status === 'ready'
-          "
-          :key="pluginSlot.id"
-          :slot="pluginSlot"
-          :params="params[pluginSlot.id] ?? []"
-          :loading="!params[pluginSlot.id]"
-          @change="
-            (param, value, gesture) =>
-              plugins.setParam(pluginTrack!.id, pluginSlot!.id, param, value, gesture)
-          "
-          @line="(param, value) => plugins.makeLine(pluginTrack!.id, pluginSlot!.id, param, value)"
-        />
-      </details>
+        <div
+          v-if="detailOpen"
+          class="detail-resize"
+          title="Drag to resize"
+          @pointerdown="resizeDetail"
+        ></div>
+        <header class="detail-bar" @keydown.space.stop>
+          <button
+            type="button"
+            class="detail-heading"
+            :aria-expanded="detailOpen"
+            @click="detailOpen = !detailOpen"
+          >
+            <span class="detail-kind">{{ subject.label }}</span>
+            <strong>{{ subject.title }}</strong>
+            <span v-if="subject.track" class="detail-track">on {{ subject.track }}</span>
+          </button>
+          <template v-if="detailOpen">
+            <div
+              v-if="detailViews[subject.kind].length > 1"
+              class="tabs"
+              role="group"
+              aria-label="Detail view"
+            >
+              <button
+                v-for="name in detailViews[subject.kind]"
+                :key="name"
+                type="button"
+                :aria-pressed="detailView === name"
+                @click="chooseView(name)"
+              >
+                {{ name }}
+              </button>
+            </div>
+            <details v-if="detailView === 'Score' && scoreParts.length" class="score-menu">
+              <summary>Score parts</summary>
+              <div class="score-parts">
+                <label v-for="{ track, region } in scoreParts" :key="region.id">
+                  <input
+                    type="checkbox"
+                    :checked="scoreRegions.includes(region)"
+                    @change="state.toggleScorePart(region.id)"
+                  />
+                  {{ track.name }} · {{ region.name || region.id }}
+                </label>
+              </div>
+            </details>
+          </template>
+          <span v-else class="detail-hint">Double-click a clip or a track name to open it.</span>
+          <button type="button" class="detail-toggle" @click="detailOpen = !detailOpen">
+            {{ detailOpen ? 'Close' : 'Open' }}
+          </button>
+        </header>
+        <div v-if="detailOpen" class="detail-body">
+          <template v-if="focusedRegion">
+            <SkillPanel
+              v-if="focusedRegion.source.kind === 'skill'"
+              v-show="detailView === 'Controls'"
+              :key="`skill-${focusedRegion.id}`"
+              :skill="
+                focusedSkill ?? { title: focusedRegion.source.skill, description: '', controls: {} }
+              "
+              :source="focusedRegion.source"
+              :note="focusedSkillStatus?.note"
+              :error="focusedSkillStatus?.error"
+              v-on="skillPanelEvents"
+            />
+            <PianoRollView
+              v-show="detailView === 'Piano roll'"
+              :key="focusedRegion.id"
+              :project="project"
+              :session="session"
+              :region="focusedRegion"
+              @transaction="state.commit"
+              @session="state.setSession"
+              @audition="state.audition"
+            />
+            <NotationView
+              v-if="detailView === 'Score'"
+              :project="project"
+              :session="session"
+              :regions="scoreRegions"
+            />
+          </template>
+          <div v-else-if="selectedTrack" class="track-detail" @keydown.space.stop>
+            <PluginPicker
+              :track="selectedTrack"
+              :tracks="project.tracks"
+              :plugins="catalog"
+              :statuses="statuses"
+              :selected-slot="pluginSlot?.id ?? null"
+              :engine-kind="engineKind"
+              :loading="scanning"
+              @track="selectPluginTrack"
+              @insert="insertPlugin"
+              @select="selectedSlot = $event"
+              @open="plugins.open"
+              @remove="plugins.remove(selectedTrack.id, $event)"
+              @refresh="scanPlugins(true)"
+            />
+            <PluginParams
+              v-if="
+                pluginSlot && engineKind === 'native' && statuses[pluginSlot.id]?.status === 'ready'
+              "
+              :key="pluginSlot.id"
+              :slot="pluginSlot"
+              :params="params[pluginSlot.id] ?? []"
+              :loading="!params[pluginSlot.id]"
+              @change="
+                (param, value, gesture) =>
+                  plugins.setParam(selectedTrack!.id, pluginSlot!.id, param, value, gesture)
+              "
+              @line="
+                (param, value) => plugins.makeLine(selectedTrack!.id, pluginSlot!.id, param, value)
+              "
+            />
+          </div>
+        </div>
+      </section>
     </main>
+
     <aside class="assistant">
+      <AiPanel
+        :status="status"
+        :items="items"
+        :busy="busy"
+        @send="state.ai.send"
+        @steer="state.ai.steer"
+        @model="state.ai.setModel"
+        @stop="state.ai.stop"
+        @keydown.space.stop
+      />
       <VoiceButton
         v-if="voiceHost"
         :available="voiceAvailable"
@@ -423,16 +584,6 @@ onBeforeUnmount(() => {
         @toggle="toggleVoice"
         @keydown.space.stop
       />
-      <AiPanel
-        :status="status"
-        :items="items"
-        :busy="busy"
-        @send="state.ai.send"
-        @steer="state.ai.steer"
-        @model="state.ai.setModel"
-        @stop="state.ai.stop"
-        @keydown.space.stop
-      />
     </aside>
     <p v-if="error" role="alert" class="error">{{ error }}</p>
   </div>
@@ -440,21 +591,23 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .studio {
+  --library-width: clamp(232px, 19vw, 300px);
+  --assistant-width: clamp(280px, 25vw, 400px);
   display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(260px, 24vw, 380px);
-  grid-template-rows: auto 1fr;
-  align-items: start;
-  min-height: 100%;
+  grid-template-columns: var(--library-width) minmax(0, 1fr) var(--assistant-width);
+  grid-template-rows: auto minmax(0, 1fr);
+  height: 100%;
+  overflow: hidden;
   background: var(--panel);
+}
+.studio.library-closed {
+  --library-width: 36px;
 }
 .project-bar {
   grid-column: 1 / -1;
   display: grid;
   grid-template-columns: minmax(80px, max-content) minmax(0, 1fr);
   align-items: center;
-  position: sticky;
-  top: 0;
-  z-index: 5;
   background: var(--bg);
   border-bottom: 1px solid var(--line);
 }
@@ -472,84 +625,245 @@ h1 {
   border: 0;
   border-left: 1px solid var(--line);
 }
-main {
-  display: grid;
-  gap: 12px;
-  padding: 12px;
-}
-main > * {
-  min-width: 0;
-}
-.editor-controls,
-.editor-controls [role='group'] {
+.record-settings {
   display: flex;
   align-items: center;
-  gap: 4px;
 }
-.editor-controls button[aria-pressed='true'] {
+.record-field {
+  display: grid;
+  align-content: center;
+  gap: 1px;
+  padding: 2px 10px;
+  white-space: nowrap;
+}
+.record-field + .record-field {
+  border-left: 1px solid var(--line);
+}
+.record-field > span {
+  color: var(--muted);
+  font: 600 9px/1.1 var(--font);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.record-field strong,
+.record-field select {
+  color: var(--fg);
+  font: 600 13px/1.25 var(--font);
+}
+.record-field strong {
+  max-width: 14ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.record-field select {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.library,
+.workspace,
+.assistant {
+  min-width: 0;
+  min-height: 0;
+}
+.library {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  background: var(--bg);
+  border-right: 1px solid var(--line);
+}
+.library-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 41px;
+  padding: 4px 6px 4px 10px;
+  border-bottom: 1px solid var(--line);
+}
+.library-closed .library-bar {
+  padding-inline: 5px;
+  border-bottom: 0;
+}
+.library-toggle {
+  width: 24px;
+  height: 24px;
+  margin-left: auto;
+  padding: 0;
+  line-height: 1;
+}
+.library-body {
+  overflow-y: auto;
+}
+.library-body :deep(.skill-browser),
+.library-body :deep(.sample-browser) {
+  border: 0;
+  border-radius: 0;
+}
+.library-error {
+  margin: 0;
+  padding: 8px 14px;
+  color: var(--warning);
+}
+
+.tabs {
+  display: inline-flex;
+  gap: 2px;
+}
+.tabs button {
+  padding: 3px 10px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.tabs button:hover {
+  color: var(--fg);
+}
+.tabs button[aria-pressed='true'] {
   color: var(--bg);
   background: var(--selected);
+  border-color: var(--selected);
 }
-.editor-controls details {
+
+.workspace {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+.arrangement {
+  min-height: 0;
+  overflow-y: auto;
+  background: var(--bg);
+}
+.arrangement :deep(.timeline) {
+  border: 0;
+  border-radius: 0;
+}
+
+.detail {
+  --detail-height: clamp(300px, 50vh, 600px);
   position: relative;
-  margin-inline-start: 12px;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-height: 0;
+  background: var(--bg);
+  border-top: 1px solid var(--line);
 }
-.editor-controls summary {
+.detail.open {
+  height: var(--detail-height);
+  border-top-color: var(--fg);
+}
+.detail-resize {
+  position: absolute;
+  inset: -4px 0 auto;
+  z-index: 4;
+  height: 8px;
+  cursor: row-resize;
+  touch-action: none;
+}
+.detail-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 40px;
+  padding: 4px 12px;
+}
+.detail.open .detail-bar {
+  border-bottom: 1px solid var(--line);
+}
+.detail-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+.detail-kind {
+  color: var(--muted);
+  font: 600 10px/1 var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.detail[data-kind='skill'] .detail-kind {
+  color: var(--skill);
+}
+.detail-heading strong {
+  overflow: hidden;
+  font-size: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.detail-track,
+.detail-hint {
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.detail-hint {
+  min-width: 0;
+}
+.detail-toggle {
+  flex: none;
+  margin-left: auto;
+  font-weight: 600;
+}
+.detail-body {
+  /* The bar, the roll's toolbar, ruler and footer, and the velocity lane take the rest. */
+  --note-grid-height: max(133px, calc(var(--detail-height) - 256px));
+  min-height: 0;
+  overflow: auto;
+}
+.detail-body :deep(.roll),
+.detail-body :deep(.skill-panel),
+.detail-body :deep(.notation),
+.detail-body :deep(.plugin-picker),
+.detail-body :deep(.plugin-params) {
+  border: 0;
+  border-radius: 0;
+}
+/* The bar above already names the region and the track. */
+.detail-body :deep(.roll > .title-row),
+.detail-body :deep(.plugin-picker .track-select) {
+  display: none;
+}
+.score-menu {
+  position: relative;
+}
+.score-menu summary {
   cursor: pointer;
 }
 .score-parts {
   position: absolute;
-  z-index: 3;
+  z-index: 5;
   display: grid;
   gap: 6px;
-  inset-inline-end: 0;
+  inset-inline-start: 0;
   width: max-content;
   max-width: min(260px, 75vw);
-  max-height: 45vh;
+  max-height: 40vh;
   overflow: auto;
   padding: 10px;
   background: var(--bg);
   border: 1px solid var(--line);
   border-radius: var(--radius);
 }
+
 .assistant {
   display: flex;
   flex-direction: column;
-  height: clamp(320px, 70vh, 740px);
-  margin: 12px 12px 12px 0;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
   overflow: hidden;
+  background: var(--bg);
+  border-left: 1px solid var(--line);
 }
 .assistant > :deep(.ai-panel) {
-  flex: 1;
-}
-.plugins summary {
-  padding: 10px 14px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--bg);
-  cursor: pointer;
-  font-weight: 600;
-}
-.record-settings,
-.record-settings label {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.record-settings {
-  gap: 6px 16px;
-}
-.empty-editor {
-  margin: 0;
-  padding: 36px 16px;
-  text-align: center;
-  background: var(--bg);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  color: var(--muted);
+  flex: 1 1 0;
+  height: auto;
+  min-height: 0;
 }
 .error {
   position: fixed;
@@ -563,35 +877,5 @@ main > * {
   border-radius: var(--radius);
   color: var(--warning);
   background: var(--bg);
-}
-@media (max-width: 960px) {
-  .studio {
-    display: block;
-  }
-  .assistant {
-    margin: 0 12px 12px;
-    height: clamp(300px, 50vh, 480px);
-  }
-}
-@media (max-width: 700px) {
-  .project-bar {
-    position: static;
-    grid-template-columns: minmax(0, 1fr);
-  }
-  h1 {
-    padding-block: 8px;
-    max-width: 100%;
-  }
-  .project-bar :deep(.transport-bar) {
-    border-left: 0;
-    border-top: 1px solid var(--line);
-  }
-  main {
-    gap: 8px;
-    padding: 8px;
-  }
-  .assistant {
-    margin: 0 8px 8px;
-  }
 }
 </style>

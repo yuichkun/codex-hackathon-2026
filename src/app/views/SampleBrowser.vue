@@ -4,7 +4,11 @@ import { computed, ref } from 'vue';
 import type { SampleInfo } from '../../host/api.ts';
 import { searchSamples } from './samples/search.ts';
 
-const props = defineProps<{ samples: readonly SampleInfo[]; track?: string; previewing?: string }>();
+const props = defineProps<{
+  samples: readonly SampleInfo[];
+  track?: string;
+  previewing?: string;
+}>();
 const emit = defineEmits<{ preview: [id: string]; place: [id: string] }>();
 const query = ref('');
 const kind = ref('');
@@ -82,8 +86,12 @@ function drag(event: DragEvent, id: string) {
       <div class="filters">
         <label>Min BPM<input v-model.number="minBpm" type="number" min="0" step="any" /></label>
         <label>Max BPM<input v-model.number="maxBpm" type="number" min="0" step="any" /></label>
-        <label>Min seconds<input v-model.number="minSeconds" type="number" min="0" step="any" /></label>
-        <label>Max seconds<input v-model.number="maxSeconds" type="number" min="0" step="any" /></label>
+        <label
+          >Min seconds<input v-model.number="minSeconds" type="number" min="0" step="any"
+        /></label>
+        <label
+          >Max seconds<input v-model.number="maxSeconds" type="number" min="0" step="any"
+        /></label>
       </div>
     </details>
     <ul v-if="matches.length">
@@ -104,7 +112,9 @@ function drag(event: DragEvent, id: string) {
           <span class="play-icon" aria-hidden="true"></span>
           <span class="identity">
             <strong>{{ sample.name }}</strong>
-            <small>{{ [sample.kind, ...sample.tags].filter(Boolean).join(' · ') || sample.path }}</small>
+            <small>{{
+              [sample.kind, ...sample.tags].filter(Boolean).join(' · ') || sample.path
+            }}</small>
           </span>
         </button>
         <span class="facts">
