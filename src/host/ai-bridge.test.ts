@@ -2,6 +2,7 @@
 // The fake server drives the same turn, approval and dynamic-tool messages as app-server.
 import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
+import { realpathSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -98,7 +99,7 @@ async function setup(...serverArgs: string[]) {
       () => expect(events).toContainEqual(expect.objectContaining({ id, kind: 'done', status })),
       { timeout: 4000 },
     );
-  return { ai, events, ready, history, launch, library, waitForDone };
+  return { ai, events, ready, history, launch, library: realpathSync(library), waitForDone };
 }
 
 it('registers the music tools and continues in the same thread after a page tool result', async () => {
