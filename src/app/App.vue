@@ -22,7 +22,13 @@ import { PPQ } from '../core/schema.ts';
 import type { PluginInfo } from '../engine/protocol.ts';
 import { getHost } from '../host/index.ts';
 import { createAppState } from './app-state.ts';
-import { generatedAudioTransaction, generationRange } from './generate.ts';
+import {
+  restyleTarget,
+  restyleTransaction,
+  type RestyleIntent,
+  type RestylePhase,
+  type RestyleTarget,
+} from './generate.ts';
 import AiPanel from './views/AiPanel.vue';
 import GeneratePanel from './views/GeneratePanel.vue';
 import PianoRollView from './views/PianoRollView.vue';
@@ -43,39 +49,59 @@ const sampleBrowser = useSampleBrowser(host.samples, state.sampleActions, () => 
 const { samples, previewing, error: sampleError } = sampleBrowser;
 const { status, items, busy } = state.ai;
 const editor = ref<HTMLElement>();
-const range = computed(() => generationRange(project.value));
-const generating = ref(false);
-const generationError = ref('');
+const target = computed(() => restyleTarget(project.value, session.value.selection.regions[0]));
+const activeTarget = ref<RestyleTarget>();
+const restylePhase = ref<RestylePhase>('idle');
+const restyleError = ref('');
 let editorClosed = false;
 
-async function generateAudio(prompt: string) {
-  if (!host.generate || generating.value || !prompt.trim()) return;
-  generating.value = true;
-  generationError.value = '';
-  const requestedProject = project.value;
+async function restyleAudio(intent: RestyleIntent) {
+  const generator = host.generate;
+  const selected = target.value;
+  if (!generator || !selected || selected.tooLong || !intent.prompt.trim()) return;
+  if (restylePhase.value === 'rendering' || restylePhase.value === 'generating') return;
+  if (intent.kind === 'repaint' && !selected.repaint) return;
+
+  // The click authorizes this region and project, even if selection changes during inference.
+  const snapshot = project.value;
   const folder = state.projectFolder;
-  const target = session.value.selection.tracks[0];
-  const requestedRange = range.value;
+  activeTarget.value = selected;
+  restylePhase.value = 'rendering';
+  restyleError.value = '';
+  let source: string | undefined;
   try {
     await state.loaded;
     if (editorClosed) return;
-    if (project.value !== requestedProject || folder !== state.projectFolder)
-      throw new Error('The project changed. Try again.');
-    const result = await host.generate.generate({
-      project: folder,
-      prompt,
-      durationSec: requestedRange.durationSec,
-    });
+    if (snapshot !== project.value || folder !== state.projectFolder)
+      throw new Error('The project changed. Select the region and try again.');
+    const reservation = await generator.prepareSource(folder, selected.durationSec);
+    source = reservation.source;
     if (editorClosed) return;
-    if (folder !== state.projectFolder) throw new Error('The project changed. Try again.');
-    const placed = state.commit(
-      generatedAudioTransaction(project.value, requestedRange, target, prompt, result.audio),
+    await state.renderRestyleSource(snapshot, selected.regionId, reservation.file);
+    if (editorClosed) return;
+    if (snapshot !== project.value || folder !== state.projectFolder)
+      throw new Error('The project changed before sending. Try again.');
+    restylePhase.value = 'generating';
+    const common = { project: folder, source, prompt: intent.prompt };
+    const result = await generator.generate(
+      intent.kind === 'cover'
+        ? { ...common, kind: 'cover', strength: intent.strength, bpm: selected.bpm }
+        : { ...common, kind: 'repaint', ...selected.repaint! },
     );
-    if (!placed.ok) generationError.value = placed.error.message;
+    if (editorClosed) return;
+    if (folder !== state.projectFolder) throw new Error('The project changed during generation.');
+    const placed = state.commit(
+      restyleTransaction(project.value, selected, intent.prompt, result.audio),
+    );
+    if (!placed.ok) throw new Error(placed.error.message);
+    restylePhase.value = 'done';
   } catch (reason) {
-    generationError.value = reason instanceof Error ? reason.message : String(reason);
+    restyleError.value = reason instanceof Error ? reason.message : String(reason);
+    restylePhase.value = 'idle';
   } finally {
-    generating.value = false;
+    activeTarget.value = undefined;
+    // The host also retires a source on consumption or expiry.
+    if (source) await generator.discardSource(folder, source).catch(() => {});
   }
 }
 
@@ -440,11 +466,11 @@ onBeforeUnmount(() => {
       <div v-show="libraryOpen" class="library-body">
         <GeneratePanel
           v-show="library === 'Generate'"
-          :range-label="range.label"
+          :target="activeTarget ?? target"
           :available="!!host.generate"
-          :busy="generating"
-          :error="generationError"
-          @generate="generateAudio"
+          :phase="restylePhase"
+          :error="restyleError"
+          @restyle="restyleAudio"
         />
         <SkillBrowser
           v-show="library === 'Skills'"
@@ -716,6 +742,7 @@ h1 {
 }
 .library {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
   background: var(--bg);
   border-right: 1px solid var(--line);
@@ -723,9 +750,9 @@ h1 {
 .library-bar {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
   min-height: 41px;
-  padding: 4px 6px 4px 10px;
+  padding: 4px 6px;
   border-bottom: 1px solid var(--line);
 }
 .library-closed .library-bar {
@@ -743,7 +770,8 @@ h1 {
   overflow-y: auto;
 }
 .library-body :deep(.skill-browser),
-.library-body :deep(.sample-browser) {
+.library-body :deep(.sample-browser),
+.library-body :deep(.generate-panel) {
   border: 0;
   border-radius: 0;
 }
@@ -764,6 +792,9 @@ h1 {
   color: var(--muted);
   font-weight: 600;
   white-space: nowrap;
+}
+.library-bar .tabs button {
+  padding-inline: 4px;
 }
 .tabs button:hover {
   color: var(--fg);
