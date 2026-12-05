@@ -102,6 +102,40 @@
     return best;
   }
 
+  // A stream of eighths or sixteenths can supply the clock while another
+  // instrument plays the bass. Compare equivalent subdivisions one beat apart:
+  // their period is stable even when each offbeat is swung.
+  function subdivisionFrame(group) {
+    const h = group.hits, stride = h.length / 4;
+    if (stride !== 2 && stride !== 4) return null;
+    const period = median(h.slice(stride).map((x, i) => x - h[i]));
+    const start = median([0, 1, 2, 3].map(beat => h[beat * stride] - beat * period));
+    for (let sub = 0; sub < stride; sub++) {
+      const phases = [0, 1, 2, 3].map(beat => (h[beat * stride + sub] - start) / period - beat);
+      const phase = median(phases);
+      if (Math.abs(phase - sub / stride) > 0.22 || phases.some(p => Math.abs(p - phase) > 0.15)) return null;
+    }
+    return { group, start, period };
+  }
+
+  function alignFrame(frame, groups) {
+    const others = groups.filter(g => g !== frame.group);
+    // The clock itself may be an offbeat part. Only shift its phase when an
+    // earlier onset is also better supported by the other instruments' timing.
+    const support = start => others.reduce((sum, g) => sum + g.hits.filter(x => {
+      const phase = (x - start) / frame.period;
+      return Math.abs(phase - Math.round(phase)) <= 0.19;
+    }).length / g.hits.length, 0);
+    let start = frame.start, best = support(start);
+    for (const group of others) {
+      const x = group.hits[0], lead = (frame.start - x) / frame.period;
+      if (lead < 0.24 || lead >= 1) continue;
+      const score = support(x);
+      if (score > best + 0.2) { start = x; best = score; }
+    }
+    return { ...frame, start };
+  }
+
   function sharedFrame(groups) {
     const times = onsets(groups.flatMap(group => group.hits));
     const count = times.length;
@@ -119,25 +153,29 @@
   function analyze(marks) {
     const groups = sketchGroups(marks);
     const pulse = findPulse(groups);
-    let frame = pulse;
-    if (pulse) {
-      // Ignore isolated stray dots in an established part, but a phrase
-      // drawn before or after another part must still participate in timing.
-      for (const group of groups) {
-        const before = [], inside = [], after = [];
-        for (const x of group.hits) {
-          const beat = (x - pulse.start) / pulse.period;
-          if (beat < -0.24) before.push(x);
-          else if (beat >= 4.18) after.push(x);
-          else inside.push(x);
-        }
-        const keepBefore = before.length >= 2 || inside.length === 0;
-        const keepAfter = after.length >= 2 || inside.length === 0;
-        if (keepBefore && before.length || keepAfter && after.length) frame = null;
-        group.hits = [...(keepBefore ? before : []), ...inside, ...(keepAfter ? after : [])];
-      }
+    let frame = null;
+    const clocks = groups.map(subdivisionFrame).filter(Boolean);
+    if (pulse) clocks.push(pulse);
+    for (const clock of clocks) {
+      const candidate = alignFrame(clock, groups);
+      const within = x => {
+        const phase = (x - candidate.start) / candidate.period;
+        return phase >= -0.24 && phase < 4.18;
+      };
+      // A lone stray on either side of the four pulse marks need not distort
+      // their spacing. Other parts keep every onset if a proposed clock fails.
+      if (!groups.every(group => {
+        if (group !== pulse?.group) return group.hits.every(within);
+        const before = group.hits.filter(x => x < candidate.start - 0.24 * candidate.period).length;
+        const after = group.hits.filter(x => x >= candidate.start + 4.18 * candidate.period).length;
+        return before <= 1 && after <= 1 && group.hits.some(within);
+      })) continue;
+      frame = candidate;
+      if (pulse) pulse.group.hits = pulse.group.hits.filter(within);
+      break;
     }
-    const fourOnFloor = !!frame;
+    const fourOnFloor = !!(pulse && frame && Math.abs(pulse.period / frame.period - 1) < 0.15
+      && Math.abs(pulse.start - frame.start) < 0.22 * frame.period);
     frame = frame || sharedFrame(groups);
     for (const group of groups) {
       const phases = group.hits.map(x => (x - frame.start) / frame.period);
@@ -167,7 +205,7 @@
   function roleScore(group, note, sketch) {
     const { count, height, division } = group;
     const busy = Math.min(1, count / 8);
-    if (note === 36) return (group === sketch.pulse ? 9 : 0) + 1.3 * height + 0.5 * (1 - busy)
+    if (note === 36) return (group === sketch.pulse ? 0.5 : 0) + 1.3 * height + 0.5 * (1 - busy)
       + (sketch.groups.length === 1 && count <= 3 ? 1.5 : 0);
     if (note === 38) return 1.3 * (1 - Math.min(1, Math.abs(count - 2) / 5)) + 0.5 * (1 - Math.abs(2 * height - 1));
     return 1.4 * busy + 0.75 * (division - 1) + 0.8 * (1 - height);
@@ -289,12 +327,20 @@
     const alternating = sketch.alternatingKick && layers.get(36) === sketch.alternatingKick && layers.has(38);
     const hats = layers.get(42);
     const fine = hats?.division === 4;
-    const emphasis = layers.get(38)?.accents || [0, 0, 0, 0];
+    const snare = layers.get(38);
+    const kick = layers.get(36);
+    const fullKit = !!(kick && snare && hats);
+    const halfTime = fullKit && snare.count === 1 && Math.abs(snare.cues[0] - 8) <= 2;
+    const offbeatHats = floor && hats?.cues.length === 4
+      && hats.cues.every((step, beat) => Math.abs(step - (4 * beat + 2)) <= 1);
+    const eighthHats = hats?.division === 2 && hats.count >= 6;
+    const emphasis = snare?.accents || [0, 0, 0, 0];
     const guide = [];
     const cue = (note, steps) => steps.forEach(step => guide.push({ step, note }));
     cue(36, floor ? [0, 4, 8, 12] : [0, 8]);
-    cue(38, [4, 12]);
-    for (let step = 0; step < 16; step += fine ? 1 : 2) cue(42, [step]);
+    cue(38, halfTime ? [8] : [4, 12]);
+    const hatStride = offbeatHats ? 4 : fine ? 1 : 2;
+    for (let step = offbeatHats ? 2 : 0; step < 16; step += hatStride) cue(42, [step]);
     for (let beat = 0; beat < 4; beat++) if (emphasis[beat]) cue(38, [beat * 4 + 3]);
     const relative = [];
     for (const [note, group] of layers) {
@@ -315,10 +361,18 @@
         2 + Math.round(2 * density),
         Math.min(16, (fine ? 12 : floor ? 6 : 3) + Math.round((fine ? 8 : 9) * density))
       ];
+      // Use the amount of ink in each part as a rough density cue, while leaving
+      // the exact placements and variations to the meter and any performed take.
+      if (!floor && fullKit) {
+        targets[0] = Math.round((targets[0] + Math.min(6, kick.count)) / 2);
+      }
+      if (halfTime) targets[1] = 1 + Math.round(Math.max(0, 2 * density - 1));
+      if (offbeatHats) targets[2] = 4 + Math.round(4 * Math.max(0, 2 * density - 1));
+      else if (eighthHats) targets[2] = 6 + Math.round(4 * density);
       // The two answers differ in instrumentation even for a single imported take.
       if (variation === 1) targets[floor ? 1 : 0]++;
       if (variation === 2) {
-        if (floor && targets[2] <= 14) targets[2] += 2;
+        if (floor && targets[2] <= 14) targets[2] += offbeatHats ? 1 : 2;
         else targets[1] += floor ? 2 : 1;
       }
       for (const [i, note] of kit.entries()) {
@@ -326,8 +380,9 @@
         for (let step = 0; step < 16; step++) {
           const beat = Math.floor(step / 4), phase = step % 4;
           const pulseKick = note === 36 && floor && phase === 0;
-          const backbeat = note === 38 && step % 8 === 4;
-          const accent = pulseKick || (alternating && (backbeat || (note === 36 && step % 8 === 0)));
+          const backbeat = note === 38 && (halfTime ? step === 8 : step % 8 === 4);
+          const accent = pulseKick || (halfTime && backbeat)
+            || (alternating && (backbeat || (note === 36 && step % 8 === 0)));
           const pickupKick = floor && note === 36 && !pulseKick;
           const support = alternating && !accent && (note !== 42 || phase !== 0);
           let hits = donor?.get(key(step, note));
@@ -337,6 +392,7 @@
           if ((pickupKick || support) && hits?.some(hit => hit.velocity > (support ? 72 : 77))) hits = null;
           let score = meter(note, step) + (hits ? 0.85 : 0) + random() * 0.24;
           if (layers.get(note)?.cues.includes(step)) score += 0.48;
+          if (note === 42 && ((offbeatHats && phase === 2) || (eighthHats && step % 2 === 0))) score += 0.75;
           if (accent || backbeat || (note === 36 && step === 0)) score += 5;
           if (note === 42 && floor && phase === 2) score += 0.34;
           if (phase === 3) score += tension * 0.35 + (emphasis[beat] ? 0.34 : 0);

@@ -8,7 +8,7 @@
   const stepTicks = ppq / 4;
   const steps = 16;
   const onset = e => e.step + (e.offset ?? 0);
-  const generatorGitBlob = '362c9762b348d70518d3b55098770bc5b4c895ae';
+  const generatorGitBlob = '1ffb17a708077ea1cea5244c24725a541a2a5daf';
   let sequence = 0;
 
   // Write a one-track Standard MIDI File. The reference notes and MIDI bytes
