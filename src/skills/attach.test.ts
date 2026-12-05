@@ -155,6 +155,109 @@ describe('attached skills', () => {
     expect(attachment.regions.get('r1')?.error).toBeUndefined();
   });
 
+  it('updates the copied pitch when an audible note on another track changes', async () => {
+    const { store, edit, runs, place, region } = await setup();
+    edit(
+      { op: 'addTrack' },
+      {
+        op: 'addNoteRegion',
+        track: 't2',
+        start: 0,
+        length: 8 * PPQ,
+        notes: [
+          { pitch: 60, start: 0, length: PPQ },
+          { pitch: 72, start: 4 * PPQ, length: PPQ },
+        ],
+      },
+    );
+    place();
+    await settle();
+    expect(runs).toHaveLength(1);
+    expect(runs[0]!.input.material).toEqual([]);
+    runs[0]!.resolve(output(runs[0]!.input.context.surroundings[0]!.notes[0]!.pitch));
+    await settle();
+    const original = region().notes;
+    expect(original[0]?.pitch).toBe(60);
+
+    // The second note starts at the exclusive end of the skill's range.
+    edit({ op: 'setNotes', region: 'r1', notes: [{ id: 'n2', pitch: 74 }] });
+    await settle();
+    expect(runs).toHaveLength(1);
+
+    edit({ op: 'setNotes', region: 'r1', notes: [{ id: 'n1', pitch: 63 }] });
+    await settle();
+    expect(runs).toHaveLength(2);
+    runs[1]!.resolve(output(runs[1]!.input.context.surroundings[0]!.notes[0]!.pitch));
+    await settle();
+    const updated = region().notes;
+    expect(updated[0]?.pitch).toBe(63);
+    expect(store.undo()).toBe(true);
+    await settle();
+    expect(region().notes).toEqual(original);
+    expect(runs).toHaveLength(2);
+    expect(store.redo()).toBe(true);
+    await settle();
+    expect(region().notes).toEqual(updated);
+    expect(runs).toHaveLength(2);
+  });
+
+  it('settles mutually audible skills and lets a later edit start a new run', async () => {
+    const { edit, runs, place } = await setup();
+    edit({ op: 'addTrack' });
+    place();
+    await settle();
+    runs[0]!.resolve(output(60));
+    await settle();
+    let completed = 1;
+    async function finishRuns() {
+      const limit = completed + 8;
+      while (completed < runs.length) {
+        expect(completed, 'Two skills must stop triggering each other').toBeLessThan(limit);
+        const run = runs[completed++]!;
+        const other = run.input.context.surroundings[0]!.notes[0]!;
+        run.resolve(output(other.pitch + 1));
+        await settle();
+      }
+    }
+
+    edit({ op: 'placeSkill', track: 't2', skill: 'pulse', start: 0, length: 4 * PPQ });
+    await settle();
+    expect(runs[1]!.input.context.surroundings[0]?.notes[0]?.pitch).toBe(60);
+    await finishRuns();
+    expect(runs[2]?.input.context.surroundings).toMatchObject([
+      { track: 't2', notes: [{ pitch: 61 }] },
+    ]);
+
+    const settled = completed;
+    edit({ op: 'setSkill', region: 'r1', seed: 12 });
+    await settle();
+    expect(runs.length).toBeGreaterThan(settled);
+    expect(runs[settled]!.input.context.surroundings[0]?.track).toBe('t2');
+    await finishRuns();
+  });
+
+  it('keeps a newer edit when a neighboring skill finishes an older chain', async () => {
+    const { edit, runs, place } = await setup();
+    edit({ op: 'addTrack' });
+    place();
+    runs[0]!.resolve(output(60));
+    await settle();
+    edit({ op: 'placeSkill', track: 't2', skill: 'pulse', start: 0, length: 4 * PPQ });
+    runs[1]!.resolve(output(61));
+    await settle();
+
+    // The first skill is still responding to the second when the second's seed changes.
+    edit({ op: 'setSkill', region: 'r2', seed: 12 });
+    expect(runs).toHaveLength(4);
+    runs[2]!.resolve(output(62));
+    await settle();
+    expect(runs).toHaveLength(5);
+    expect(runs[4]!.input).toMatchObject({
+      seed: 12,
+      context: { surroundings: [{ track: 't1', notes: [{ pitch: 62 }] }] },
+    });
+  });
+
   it('keeps a generation error on its region, then recovers after a host rebuild', async () => {
     const { edit, attachment, runs, place, region, runtime, rebuild } = await setup();
     place();

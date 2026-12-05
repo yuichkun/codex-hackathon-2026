@@ -4,12 +4,12 @@ import {
   PPQ,
   type ControlValue,
   type CurvePoint,
-  type Note,
   type Project,
   type RegionId,
 } from '../core/schema.ts';
+import { relativeNote, surroundingNotes } from '../core/surroundings.ts';
 import { barTicks, beatTicks } from '../core/time.ts';
-import type { Control, Controls, SkillContext, SkillInput, SkillNote } from './kit.ts';
+import type { Control, Controls, SkillInput, SkillNote } from './kit.ts';
 
 export interface SkillInputData extends Omit<SkillInput<Controls>, 'value' | 'random'> {
   curves: Record<string, { points: CurvePoint[]; min: number; max: number }>;
@@ -66,19 +66,6 @@ function readValue(control: Control, value: unknown): ControlValue {
   }
 }
 
-function skillNote(note: Note, offset = 0): SkillNote {
-  const { pitch, start, length, velocity, startOffset, lengthOffset, spelling } = note;
-  return {
-    pitch,
-    start: start + offset,
-    length,
-    velocity,
-    startOffset,
-    lengthOffset,
-    ...(spelling === undefined ? {} : { spelling }),
-  };
-}
-
 export function buildSkillInput(
   project: Project,
   region: RegionId,
@@ -110,37 +97,10 @@ export function buildSkillInput(
     }
   }
 
-  const surroundings: SkillContext['surroundings'] = [];
-  const hasSolo = project.tracks.some((candidate) => candidate.solo);
-  const targetEnd = item.start + item.length;
-  for (const other of project.tracks) {
-    if (other.id === track.id || other.mute || (hasSolo && !other.solo)) continue;
-    const notes: SkillNote[] = [];
-    for (const neighbor of other.regions) {
-      if (neighbor.kind !== 'notes' || neighbor.mute) continue;
-      const regionEnd = neighbor.start + neighbor.length;
-      if (regionEnd <= item.start) continue;
-      for (const note of neighbor.notes) {
-        if (note.start >= neighbor.length) continue;
-        // Match playback's piece-start and region-end limits, retaining written times for the skill.
-        const playedStart = Math.max(0, neighbor.start + note.start + note.startOffset);
-        const playedLength = Math.max(1, note.length + note.lengthOffset);
-        const playedEnd = Math.min(regionEnd, playedStart + playedLength);
-        if (playedStart < regionEnd && playedStart < targetEnd && playedEnd > item.start) {
-          notes.push(skillNote(note, neighbor.start - item.start));
-        }
-      }
-    }
-    if (notes.length > 0) {
-      notes.sort((a, b) => a.start - b.start);
-      surroundings.push({ track: other.id, name: other.name, notes });
-    }
-  }
-
   const material: SkillNote[][] = [];
   for (const id of source.material) {
     const phrase = regions.get(id)?.item;
-    if (phrase?.kind === 'notes') material.push(phrase.notes.map((note) => skillNote(note)));
+    if (phrase?.kind === 'notes') material.push(phrase.notes.map((note) => relativeNote(note)));
   }
 
   return {
@@ -157,7 +117,7 @@ export function buildSkillInput(
       barTicks: barTicks(project.meter),
       regionStart: item.start,
       track: { id: track.id, name: track.name, instrument: track.instrument?.plugin.name ?? null },
-      surroundings,
+      surroundings: surroundingNotes(project, track.id, item),
     },
   };
 }
