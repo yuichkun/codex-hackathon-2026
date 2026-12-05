@@ -419,7 +419,7 @@ onBeforeUnmount(() => {
     </aside>
 
     <main ref="editor" class="workspace">
-      <div class="arrangement display" @dblclick.capture="openFromTimeline">
+      <div class="arrangement" @dblclick.capture="openFromTimeline">
         <TimelineView
           :project="project"
           :session="session"
@@ -491,7 +491,7 @@ onBeforeUnmount(() => {
             {{ detailOpen ? 'Close' : 'Open' }}
           </button>
         </header>
-        <div v-if="detailOpen" class="detail-body display">
+        <div v-if="detailOpen" class="detail-body">
           <template v-if="focusedRegion">
             <SkillPanel
               v-if="focusedRegion.source.kind === 'skill'"
@@ -824,7 +824,7 @@ h1 {
 }
 .detail-body {
   /* The bar, the roll's toolbar, ruler and footer, and the velocity lane take the rest. */
-  --note-grid-height: max(133px, calc(var(--detail-height) - 258px - 2 * var(--display-inset)));
+  --note-grid-height: max(133px, calc(var(--detail-height) - 258px));
   min-height: 0;
   overflow: auto;
   background: var(--bg);

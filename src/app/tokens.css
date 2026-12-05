@@ -1,14 +1,11 @@
-/* The look every view shares. A look is one block of values; the page's root names the one
-   in use with data-theme (main.ts), and Tile applies without one. The three looks follow
-   den-kit's Tile, Screen and Plate: their palettes, type, letter case and corners.
+/* The look every view shares: one block of values, then the few rules that apply them.
+   It follows den-kit's Tile look: flat fields of colour on white, panels as inset cards
+   with round corners, buttons ruled in ink, clips filled with their maker's colour, and
+   lines ruling the canvas. Another look would be another block of the same names.
 
    Colour only says something: who made a change, what is playing, what is selected,
    what went wrong. Views take every colour, font and corner from here. */
-
-/* Tile: flat fields of colour. Panels are inset cards with round corners, buttons are ruled
-   in ink, clips are filled with their maker's colour, and lines rule the canvas. */
-:root,
-[data-theme='tile'] {
+:root {
   color-scheme: light;
   /* surfaces, lines and text */
   --canvas: #ffffff;
@@ -52,144 +49,12 @@
   --dock-line: 1px solid var(--line);
   --dock-shadow: 0 1px 2px rgb(0 0 0 / 4%), 0 10px 30px rgb(0 0 0 / 6%);
   --divider: var(--dock-line);
-  /* a display: where the music itself is drawn */
-  --display-inset: 0px;
-  --display-radius: 0px;
-  --display-ring: 0 0 0 0 transparent;
   --canvas-rule:
     linear-gradient(var(--grid) 1px, transparent 1px) 0 0 / 24px 24px,
     linear-gradient(90deg, var(--grid) 1px, transparent 1px) 0 0 / 24px 24px;
   /* a clip: how much of its maker's colour fills it, and the text on that fill */
   --clip-fill: 100%;
   --clip-text: #ffffff;
-}
-
-/* Screen: an instrument's display. The chrome is a light case, the music is drawn on black
-   screens set into it, and control labels are lower case. */
-[data-theme='screen'] {
-  color-scheme: light;
-  --canvas: #e4e3df;
-  --grid: #d6d5d0;
-  --bg: #eeece8;
-  --panel: #e3e1dc;
-  --line: #d6d4cf;
-  --line-strong: #b4b2ac;
-  --fg: #1a1a1a;
-  --muted: #65635e;
-
-  --human: #3464a0;
-  --ai: #a8370d;
-  --skill: #04724d;
-
-  --playing: #b93325;
-  --selected: #1a1a1a;
-  --warning: #905600;
-  --focus: #1a1a1a;
-
-  --font: 'Inter', system-ui, sans-serif;
-  --mono: 'Chivo Mono', ui-monospace, monospace;
-  --font-control: var(--font);
-  --case-control: lowercase;
-  --tracking-control: 0.02em;
-  --weight-title: 500;
-  --heading-prefix: '';
-  --radius: 6px;
-  --clip-control: none;
-  --button-fill: transparent;
-  --button-line: 1px solid var(--line-strong);
-  --field-fill: transparent;
-  --field-line: 1px solid var(--line-strong);
-
-  --dock-inset: 0px;
-  --dock-radius: 0px;
-  --dock-line: 0 solid transparent;
-  --dock-shadow: 0 0 0 0 transparent;
-  --divider: 1px solid var(--line);
-  --display-inset: 12px;
-  --display-radius: 7px;
-  --display-ring: 0 0 0 5px #f6f5f2, 0 0 0 6px #a9a7a1;
-  --canvas-rule: none;
-  --clip-fill: 14%;
-  --clip-text: initial;
-}
-[data-theme='screen'] .display {
-  color-scheme: dark;
-  --canvas: #050505;
-  --bg: #050505;
-  --panel: #161616;
-  --line: #262626;
-  --line-strong: #3a3a3a;
-  --fg: #f2f2f2;
-  --muted: #b8b8b8;
-  --human: #2e9bf0;
-  --ai: #ffa828;
-  --skill: #3bd16f;
-  --playing: #ff5c1f;
-  --selected: #f2f2f2;
-  --warning: #ffb020;
-  --focus: #ededed;
-  /* the keyboard and the score stay light on the black screen */
-  --key-white: #f6f5f2;
-  --key-black: #3b3b3a;
-  --key-label: #71706c;
-  --key-ink: #1a1a1a;
-  --score-paper: #f6f5f2;
-}
-
-/* Plate: an industrial control panel. Control labels are upper case in the mono font,
-   corners are square, controls have cut corners, and dots mark the canvas. */
-[data-theme='plate'] {
-  color-scheme: light;
-  --canvas: #ebebe9;
-  --grid: #cbcbc7;
-  --bg: #f2f2f0;
-  --panel: #e3e3e0;
-  --line: #c9c9c5;
-  --line-strong: #b4b4af;
-  --fg: #141414;
-  --muted: #65655e;
-
-  --human: #285bd9;
-  --ai: #b03e15;
-  --skill: #167446;
-
-  --playing: #ff5a1f;
-  --selected: #141414;
-  --warning: #895c00;
-  --focus: #141414;
-
-  --font: 'Inter Tight', system-ui, sans-serif;
-  --mono: 'JetBrains Mono', ui-monospace, monospace;
-  --font-control: var(--mono);
-  --case-control: uppercase;
-  --tracking-control: 0.06em;
-  --weight-title: 600;
-  --heading-prefix: '// ';
-  --radius: 0px;
-  --clip-control: polygon(
-    0 0,
-    calc(100% - 6px) 0,
-    100% 6px,
-    100% 100%,
-    6px 100%,
-    0 calc(100% - 6px)
-  );
-  --button-fill: var(--panel);
-  --button-line: 0 solid transparent;
-  --field-fill: var(--panel);
-  --field-line: 1px solid transparent;
-
-  --dock-inset: 0px;
-  --dock-radius: 0px;
-  --dock-line: 0 solid transparent;
-  --dock-shadow: 0 0 0 0 transparent;
-  --divider: 1px solid var(--line);
-  --display-inset: 0px;
-  --display-radius: 0px;
-  --display-ring: 0 0 0 0 transparent;
-  --canvas-rule: radial-gradient(circle, var(--grid) 1px, transparent 1.5px) 0 0 / 12px 12px;
-  --clip-fill: 12%;
-  --clip-text: initial;
 }
 
 * {
@@ -256,13 +121,4 @@ button:where(:hover:not(:disabled)) {
 }
 .own-heading::before {
   content: var(--heading-prefix);
-}
-
-/* A display takes the look's screen: a plain area in Tile and Plate, a black screen set
-   into the case in Screen. */
-.display {
-  margin: var(--display-inset);
-  border-radius: var(--display-radius);
-  box-shadow: var(--display-ring);
-  color: var(--fg);
 }
