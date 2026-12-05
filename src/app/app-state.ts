@@ -160,9 +160,17 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
     for (const command of pending.splice(0)) target.send(command);
   }
 
+  // A queued edit supersedes the in-flight plan even before the next frame sends its replacement.
+  function isCurrentPlan(plan: Promise<void> | undefined) {
+    return !disposed && plan === sendingPlan && frame === undefined;
+  }
+
   function updatePlan() {
-    sendingPlan = sendPlan();
-    void sendingPlan.catch(showError);
+    const current = sendPlan();
+    sendingPlan = current;
+    void current.catch((reason: unknown) => {
+      if (isCurrentPlan(current)) showError(reason);
+    });
   }
 
   // Rendering reads the engine's last plan. Flush edits queued for the next frame
@@ -176,8 +184,13 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
         updatePlan();
       }
       const current = sendingPlan;
-      await current;
-      if (!disposed && current === sendingPlan && frame === undefined) return;
+      try {
+        await current;
+      } catch (reason) {
+        if (isCurrentPlan(current)) throw reason;
+        continue;
+      }
+      if (isCurrentPlan(current)) return;
     }
     throw new Error('The project editor is closed.');
   }
