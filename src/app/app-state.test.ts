@@ -80,6 +80,7 @@ function listeningEditor(host = createBrowserHost()) {
     send: vi.fn(),
     steer: vi.fn(),
     stop: vi.fn(),
+    setModel: vi.fn(),
   };
   const engine = recordingEngine('fake');
   let planAtRender: Plan | undefined;

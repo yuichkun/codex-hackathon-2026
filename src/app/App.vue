@@ -301,6 +301,7 @@ onBeforeUnmount(() => {
         :busy="busy"
         @send="state.ai.send"
         @steer="state.ai.steer"
+        @model="state.ai.setModel"
         @stop="state.ai.stop"
         @keydown.space.stop
       />

@@ -18,6 +18,7 @@ function setup() {
     send: vi.fn<HostAi['send']>(),
     steer: vi.fn<HostAi['steer']>(),
     stop: vi.fn<HostAi['stop']>(),
+    setModel: vi.fn<HostAi['setModel']>(),
   } satisfies HostAi;
   const store = createStore(demoProject);
   const deps = {

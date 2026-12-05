@@ -58,7 +58,10 @@ export interface AiStatus {
   state: 'off' | 'starting' | 'ready' | 'signin' | 'error';
   /** What to do about 'signin' or 'error'. */
   detail?: string;
+  /** The model in use. */
   model?: string;
+  /** The models this account can use, for the person to choose from. */
+  models?: { id: string; name: string }[];
 }
 
 /** Progress of one request, in order. Exactly one 'done' ends it. */
@@ -85,6 +88,8 @@ export interface HostAi {
   /** Adds words to the running request without waiting for it to end (the person cut in). */
   steer(id: string, text: string): void;
   stop(id: string): void;
+  /** Switches to another of `AiStatus.models`. Starts a new conversation with it. */
+  setModel(id: string): void;
   onEvent(listener: (event: AiEvent) => void): () => void;
   /** The page runs the tools. The host passes each of the AI's tool calls here and returns the answer to the AI. */
   serveTools(run: (call: ToolCall) => Promise<ToolResult>): void;

@@ -87,6 +87,11 @@ export function createAiSession(ai: HostAi | null, deps: ToolDependencies) {
     if (active.value) ai?.stop(active.value);
   }
 
+  function setModel(id: string) {
+    if (disposed || !ai || busy.value) return;
+    ai.setModel(id);
+  }
+
   function dispose() {
     if (disposed) return;
     disposed = true;
@@ -95,5 +100,5 @@ export function createAiSession(ai: HostAi | null, deps: ToolDependencies) {
     for (const detach of cleanup) detach();
   }
 
-  return { status, items, busy, send, steer, stop, dispose };
+  return { status, items, busy, send, steer, stop, setModel, dispose };
 }

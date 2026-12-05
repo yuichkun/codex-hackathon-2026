@@ -122,10 +122,11 @@ it('registers the music tools and continues in the same thread after a page tool
   await waitForDone('request-b', 'completed');
   expect(launch).toHaveBeenCalledExactlyOnceWith(library);
   const log = await history();
-  expect(log.slice(0, 4).map((entry) => entry.method)).toEqual([
+  expect(log.slice(0, 5).map((entry) => entry.method)).toEqual([
     'initialize',
     'initialized',
     'account/read',
+    'model/list',
     'thread/start',
   ]);
   expect(log[0]?.params).toMatchObject({ capabilities: { experimentalApi: true } });

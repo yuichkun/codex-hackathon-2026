@@ -6,7 +6,12 @@ import type { AiStatus } from '../../host/api.ts';
 import type { AiItem } from './ai-items.ts';
 
 const props = defineProps<{ status: AiStatus | null; items: AiItem[]; busy: boolean }>();
-const emit = defineEmits<{ send: [text: string]; steer: [text: string]; stop: [] }>();
+const emit = defineEmits<{
+  send: [text: string];
+  steer: [text: string];
+  stop: [];
+  model: [id: string];
+}>();
 const draft = ref('');
 const history = ref<HTMLElement | null>(null);
 let followTail = true;
@@ -64,6 +69,18 @@ function onEnter(event: KeyboardEvent) {
       <span class="status" :class="{ working: busy && ready }" role="status">
         {{ statusText }}
       </span>
+      <select
+        v-if="status?.models?.length"
+        class="model"
+        aria-label="Model"
+        :value="status.model ?? ''"
+        :disabled="busy"
+        @change="emit('model', ($event.target as HTMLSelectElement).value)"
+      >
+        <option v-for="option in status.models" :key="option.id" :value="option.id">
+          {{ option.name }}
+        </option>
+      </select>
     </header>
 
     <div v-if="status?.detail && !ready" class="notice" role="status">{{ status.detail }}</div>

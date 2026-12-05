@@ -95,6 +95,7 @@ function ai(bridge: HostBridge): HostAi {
     send: (request) => void bridge.invoke(CHANNELS.ai, 'send', request),
     steer: (id, text) => void bridge.invoke(CHANNELS.ai, 'steer', id, text),
     stop: (id) => void bridge.invoke(CHANNELS.ai, 'stop', id),
+    setModel: (id) => void bridge.invoke(CHANNELS.ai, 'setModel', id),
     onEvent: (listener) => bridge.on(CHANNELS.aiEvent, (event) => listener(event as AiEvent)),
     serveTools(run) {
       bridge.on(CHANNELS.aiToolCall, (payload) => {

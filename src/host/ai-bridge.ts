@@ -109,6 +109,9 @@ export function register(context: HostContext, spawnServer: Launch = launch): ()
   let connecting: Promise<void> | undefined;
   let cwd: string;
   let threadId: string | undefined;
+  // The models the account can use, and the one the person chose (default: the account's own default).
+  let models: { id: string; name: string }[] = [];
+  let model: string | undefined;
   let active: Turn | undefined;
   let disposed = false;
   let mayRestart = true;
@@ -209,7 +212,25 @@ export function register(context: HostContext, spawnServer: Launch = launch): ()
       setStatus({ state: 'signin', detail: 'Run codex login in Terminal, then check again.' });
       return;
     }
+    // The model in the person's own Codex settings may not be offered to this account: ask what is.
+    try {
+      const listed = await server.request('model/list', {});
+      const data = Array.isArray(listed.data) ? (listed.data as Fields[]) : [];
+      models = data
+        .filter((entry) => typeof entry.id === 'string' && entry.hidden !== true)
+        .map((entry) => ({
+          id: entry.id as string,
+          name: typeof entry.displayName === 'string' ? entry.displayName : (entry.id as string),
+        }));
+      if (!model || !models.some((entry) => entry.id === model))
+        model =
+          (data.find((entry) => entry.isDefault === true)?.id as string | undefined) ??
+          models[0]?.id;
+    } catch {
+      models = [];
+    }
     const common = {
+      ...(model ? { model } : {}),
       cwd,
       runtimeWorkspaceRoots: [cwd],
       sandbox: 'workspace-write',
@@ -269,7 +290,8 @@ export function register(context: HostContext, spawnServer: Launch = launch): ()
       ...(lostHistory && {
         detail: 'The previous conversation was unavailable. A new one is ready.',
       }),
-      model: typeof response.model === 'string' ? response.model : undefined,
+      model: typeof response.model === 'string' ? response.model : model,
+      models,
     });
   }
 
@@ -375,6 +397,13 @@ export function register(context: HostContext, spawnServer: Launch = launch): ()
         return control(args[0], args[1]);
       case 'stop':
         return control(args[0]);
+      case 'setModel':
+        if (typeof args[0] !== 'string' || active) return status;
+        model = args[0];
+        threadId = undefined;
+        setStatus({ state: 'starting', models });
+        await connect();
+        return status;
       default:
         throw new Error('Unknown music assistant method.');
     }
