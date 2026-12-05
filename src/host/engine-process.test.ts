@@ -1,12 +1,15 @@
 // Exercise the native host transport through a real child and a loopback socket.
 // No Electron window, plugin or platform-specific engine is needed.
+import { EventEmitter, once } from 'node:events';
 import { chmod, copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { describe, expect, it, onTestFinished, vi } from 'vite-plus/test';
-import type { EngineEvent, Plan } from '../engine/protocol.ts';
-import { startEngine } from './engine-process.ts';
+import type { EngineCommand, EngineEvent, Plan } from '../engine/protocol.ts';
+import { CHANNELS } from './api.ts';
+import type { HostContext } from './context.ts';
+import { register, startEngine } from './engine-process.ts';
 
 const fixture = new URL('./testing/fake-engine.mjs', import.meta.url);
 const ready = {
@@ -17,7 +20,7 @@ const ready = {
   build: '音',
 } as const;
 
-async function setup(startup: 'normal' | 'fail-once' | 'missing' = 'normal') {
+async function prepareBinary(startup: 'normal' | 'fail-once' | 'missing') {
   const directory = await mkdtemp(join(tmpdir(), 'engine-process-test-'));
   const binary = join(directory, 'engine.mjs');
   if (startup !== 'missing') {
@@ -25,6 +28,11 @@ async function setup(startup: 'normal' | 'fail-once' | 'missing' = 'normal') {
     await chmod(binary, 0o700);
   }
   if (startup === 'fail-once') await writeFile(join(directory, 'fail-once'), '');
+  return { directory, binary };
+}
+
+async function setup(startup: 'normal' | 'fail-once' | 'missing' = 'normal') {
+  const { directory, binary } = await prepareBinary(startup);
   const events: EngineEvent[] = [];
   const engine = startEngine(binary, (event) => events.push(event));
   onTestFinished(async () => {
@@ -40,6 +48,68 @@ async function setup(startup: 'normal' | 'fail-once' | 'missing' = 'normal') {
 function waitForEvent(events: EngineEvent[], event: EngineEvent) {
   return vi.waitFor(() => expect(events).toContainEqual(event), { timeout: 4000, interval: 10 });
 }
+
+it('delivers ready to both pages and keeps plan versions increasing across reload', async () => {
+  const { directory, binary } = await prepareBinary('normal');
+  vi.stubEnv('ENGINE_BIN', binary);
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+
+  const ipcMain = new EventEmitter();
+  const events: EngineEvent[] = [];
+  const webContents = Object.assign(new EventEmitter(), {
+    isLoadingMainFrame: () => false,
+    send: (channel: string, event: EngineEvent) => {
+      expect(channel).toBe(CHANNELS.engineEvent);
+      events.push(event);
+    },
+  });
+  const app = Object.assign(new EventEmitter(), { quit: () => app.emit('quit') });
+  register(
+    {
+      paths: { repo: directory, library: directory },
+      ipcMain: ipcMain as HostContext['ipcMain'],
+      window: () => ({ webContents }) as Electron.BrowserWindow,
+    },
+    app as unknown as Electron.App,
+  );
+  onTestFinished(async () => {
+    const quitting = once(app, 'quit');
+    app.emit('before-quit', { preventDefault() {} });
+    await quitting;
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  app.emit('browser-window-created', {}, { webContents });
+  webContents.emit('did-finish-load');
+  await waitForEvent(events, ready);
+  const pid = await readFile(join(directory, 'pid'), 'utf8');
+  const send = (command: EngineCommand) => ipcMain.emit(CHANNELS.engineCommand, {}, command);
+  const plan: Plan = {
+    version: 8,
+    ppq: 960,
+    tempoBpm: 120,
+    meter: { numerator: 4, denominator: 4 },
+    loop: { enabled: false, start: 0, length: 3840 },
+    tracks: [],
+  };
+  send({ cmd: 'setPlan', plan });
+  send({ cmd: 'getState', id: 1, slot: 'test' });
+  const state = { ev: 'state', re: 1, slot: 'test', state: JSON.stringify(plan) } as const;
+  await waitForEvent(events, state);
+  expect(events.filter((event) => event.ev === 'ready')).toEqual([ready]);
+
+  events.length = 0;
+  webContents.emit('did-finish-load');
+  expect(events).toEqual([ready]);
+
+  const newPlan = { ...plan, version: 1, tempoBpm: 150 };
+  send({ cmd: 'setPlan', plan: newPlan });
+  send({ cmd: 'getState', id: 1, slot: 'test' });
+  await waitForEvent(events, { ...state, state: JSON.stringify({ ...newPlan, version: 9 }) });
+  expect(await readFile(join(directory, 'pid'), 'utf8')).toBe(pid);
+});
 
 describe('native engine transport', () => {
   it('queues a command during startup, decodes a split UTF-8 line and forwards both replies', async () => {
@@ -106,8 +176,10 @@ describe('native engine transport', () => {
   it('sends quit to the running child and waits for it to stop', async () => {
     const { directory, engine, events } = await setup();
     await waitForEvent(events, ready);
+    expect(engine.ready).toEqual(ready);
     const pid = await readFile(join(directory, 'pid'), 'utf8');
     await engine.close();
+    expect(engine.ready).toBeUndefined();
     expect(await readFile(join(directory, 'quit'), 'utf8')).toBe(pid);
     expect(() => process.kill(Number(pid), 0)).toThrow(/ESRCH/);
     expect(events).toEqual([ready]);
