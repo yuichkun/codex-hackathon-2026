@@ -21,6 +21,7 @@ import {
   type HostBridge,
   type HostSkills,
   type HostStorage,
+  type HostVoice,
 } from './api.ts';
 
 function engine(bridge: HostBridge): EngineConnection {
@@ -113,6 +114,10 @@ function ai(bridge: HostBridge): HostAi {
 export function createElectronHost(bridge: HostBridge): HostApi {
   return {
     kind: 'electron',
+    voice: {
+      status: () => bridge.invoke(CHANNELS.voice, 'status') as ReturnType<HostVoice['status']>,
+      token: () => bridge.invoke(CHANNELS.voice, 'token') as Promise<string>,
+    },
     engine: engine(bridge),
     storage: storage(bridge),
     skills: skills(bridge),

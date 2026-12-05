@@ -9,6 +9,13 @@ import {
   ref,
   watch,
 } from 'vue';
+import {
+  createVoiceFeedback,
+  createVoiceInput,
+  deliverVoiceCommand,
+  type VoiceState,
+} from '../ai/voice.ts';
+import type { HostVoice } from '../host/api.ts';
 import { PPQ } from '../core/schema.ts';
 import type { PluginInfo } from '../engine/protocol.ts';
 import { getHost } from '../host/index.ts';
@@ -21,11 +28,84 @@ import SkillBrowser from './views/SkillBrowser.vue';
 import SkillPanel from './views/SkillPanel.vue';
 import TimelineView from './views/TimelineView.vue';
 import TransportBar from './views/TransportBar.vue';
+import VoiceButton from './views/VoiceButton.vue';
 
 const state = createAppState(getHost());
 const { project, session, focusedRegion, history, canUndo, canRedo, engineKind, error } = state;
 const { status, items, busy } = state.ai;
 const editor = ref<HTMLElement>();
+
+const voiceHost = getHost().voice;
+const voiceStatus = ref<Awaited<ReturnType<HostVoice['status']>>>({ state: 'off' });
+const voiceState = ref<VoiceState>('idle');
+const voicePartial = ref('');
+const voiceLevel = ref(0);
+const voiceError = ref('');
+const voiceNotice = ref('');
+const feedback = createVoiceFeedback((message) => {
+  voiceNotice.value = message;
+});
+const voiceAvailable = computed(
+  () => voiceStatus.value.state === 'ready' && status.value?.state === 'ready',
+);
+const voiceDetail = computed(
+  () =>
+    voiceError.value ||
+    voiceStatus.value.detail ||
+    (status.value?.state !== 'ready' ? 'Voice commands need a ready studio assistant.' : ''),
+);
+const voice =
+  voiceHost &&
+  createVoiceInput(voiceHost, {
+    onState: (next) => {
+      voiceState.value = next;
+    },
+    onPartial: (text) => {
+      voicePartial.value = text;
+    },
+    onLevel: (level) => {
+      voiceLevel.value = level;
+    },
+    onError: (message) => {
+      voiceError.value = message;
+    },
+    onFinal(text) {
+      if (!voiceAvailable.value) return;
+      deliverVoiceCommand(state.ai, text);
+      const input = items.value.at(-1);
+      if (input?.kind === 'human') feedback.heard(input.id, text);
+    },
+  });
+
+function toggleVoice() {
+  if (voiceState.value !== 'idle') voice?.stop();
+  else if (voiceAvailable.value) {
+    voiceError.value = '';
+    void voice?.start();
+  }
+}
+
+onMounted(async () => {
+  if (!voiceHost) return;
+  try {
+    voiceStatus.value = await voiceHost.status();
+  } catch {
+    voiceError.value = 'Voice input is unavailable. You can still type a message.';
+  }
+});
+watch(
+  voiceAvailable,
+  (ready) => {
+    if (!ready) voice?.stop();
+  },
+  { flush: 'sync' },
+);
+onBeforeUnmount(() => voice?.stop());
+const detachVoiceFeedback = voiceHost && getHost().ai?.onEvent(feedback.receive);
+onBeforeUnmount(() => {
+  detachVoiceFeedback?.();
+  feedback.dispose();
+});
 
 // A tool can create a clip and edit it again before Vue renders either transaction.
 watch(
@@ -295,6 +375,17 @@ onBeforeUnmount(() => {
       </details>
     </main>
     <aside class="assistant">
+      <VoiceButton
+        v-if="voiceHost"
+        :available="voiceAvailable"
+        :state="voiceState"
+        :detail="voiceDetail"
+        :partial="voicePartial"
+        :level="voiceLevel"
+        :notice="voiceNotice"
+        @toggle="toggleVoice"
+        @keydown.space.stop
+      />
       <AiPanel
         :status="status"
         :items="items"
@@ -385,11 +476,16 @@ main > * {
   border-radius: var(--radius);
 }
 .assistant {
+  display: flex;
+  flex-direction: column;
   height: clamp(320px, 70vh, 740px);
   margin: 12px 12px 12px 0;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   overflow: hidden;
+}
+.assistant > :deep(.ai-panel) {
+  flex: 1;
 }
 .plugins summary {
   padding: 10px 14px;

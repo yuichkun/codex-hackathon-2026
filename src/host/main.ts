@@ -11,6 +11,7 @@ import { register as registerAi } from './ai-bridge.ts';
 import { register as registerEngine } from './engine-process.ts';
 import { register as registerSkills } from './skills-build.ts';
 import { register as registerStorage } from './storage.ts';
+import { register as registerVoice } from './voice.ts';
 import type { HostContext } from './context.ts';
 
 let window: BrowserWindow | null = null;
@@ -47,6 +48,7 @@ void app.whenReady().then(async () => {
   registerStorage(context);
   registerSkills(context);
   registerAi(context);
+  registerVoice(context);
   await open();
 });
 
