@@ -434,7 +434,8 @@
     pad.close();
     previews.hide();
     edit.hide();
-    timeline.focusSlot(activeSlot);
+    const focused = document.activeElement;
+    if (!focused || focused === document.body || editor.contains(focused)) timeline.focusSlot(activeSlot);
     activeSlot = null;
     editMode = false;
   });
