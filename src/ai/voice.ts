@@ -83,7 +83,26 @@ const connectionError = 'Voice input could not connect. You can still type your 
 
 function receiveTranscripts(callbacks: VoiceCallbacks, fail: () => void) {
   const partials = new Map<string, string>();
-  const completed = new Set<string>();
+  const predecessors = new Map<string, string | null>();
+  const transcripts = new Map<string, string>();
+  const delivered = new Set<string>();
+  let latestCommit: string | null = null;
+
+  // Commit events establish speech order. A transcript can finish before a previous turn,
+  // or even before its own commit arrives. Release only turns with a delivered predecessor.
+  function flush() {
+    for (;;) {
+      const next = [...predecessors].find(([, prev]) => prev === null || delivered.has(prev));
+      if (!next) return;
+      const [id] = next;
+      const text = transcripts.get(id);
+      if (text === undefined) return;
+      predecessors.delete(id);
+      transcripts.delete(id);
+      delivered.add(id);
+      if (text) callbacks.onFinal(text);
+    }
+  }
 
   return (data: unknown) => {
     if (typeof data !== 'string') return;
@@ -101,9 +120,20 @@ function receiveTranscripts(callbacks: VoiceCallbacks, fail: () => void) {
       fail();
       return;
     }
-    if (!('item_id' in event) || typeof event.item_id !== 'string' || completed.has(event.item_id))
+    if (!('item_id' in event) || typeof event.item_id !== 'string' || delivered.has(event.item_id))
       return;
     const id = event.item_id;
+    if (event.type === 'input_audio_buffer.committed') {
+      if (predecessors.has(id)) return;
+      // previous_item_id is optional. Without it, use the ordered channel's commit sequence.
+      const previous = 'previous_item_id' in event ? event.previous_item_id : latestCommit;
+      if (previous !== null && typeof previous !== 'string') return;
+      predecessors.set(id, previous);
+      latestCommit = id;
+      flush();
+      return;
+    }
+    if (transcripts.has(id)) return;
     if (
       event.type === 'conversation.item.input_audio_transcription.delta' &&
       'delta' in event &&
@@ -117,11 +147,10 @@ function receiveTranscripts(callbacks: VoiceCallbacks, fail: () => void) {
       'transcript' in event &&
       typeof event.transcript === 'string'
     ) {
-      completed.add(id);
+      transcripts.set(id, event.transcript.trim());
       partials.delete(id);
       callbacks.onPartial([...partials.values()].join(' '));
-      const text = event.transcript.trim();
-      if (text) callbacks.onFinal(text);
+      flush();
     }
   };
 }

@@ -56,6 +56,16 @@ function setup() {
 }
 
 const prefix = 'conversation.item.input_audio_transcription.';
+function committed(itemId: string, previousItemId?: string | null) {
+  return {
+    data: JSON.stringify({
+      type: 'input_audio_buffer.committed',
+      item_id: itemId,
+      previous_item_id: previousItemId,
+    }),
+  };
+}
+
 function frame(type: string, properties: Record<string, string>) {
   return {
     data: JSON.stringify({
@@ -119,6 +129,7 @@ it('shows partial words, delivers each final once and ignores late events after 
   await input.start();
   channel.onopen!();
   const receive = channel.onmessage!;
+  receive(committed('item-1'));
   receive(frame('delta', { delta: 'Add' }));
   receive(frame('delta', { delta: ' bass' }));
   expect(events.onPartial).toHaveBeenLastCalledWith('Add bass');
@@ -127,10 +138,12 @@ it('shows partial words, delivers each final once and ignores late events after 
   const final = frame('completed', { transcript: 'Add bass.' });
   receive(final);
   receive(final);
+  receive(committed('empty', 'item-1'));
   receive(frame('completed', { transcript: ' ', item_id: 'empty' }));
   expect(events.onFinal).toHaveBeenCalledExactlyOnceWith('Add bass.');
   expect(events.onPartial).toHaveBeenLastCalledWith('Keep the drums.');
   input.stop();
+  receive(committed('late', 'empty'));
   receive(frame('completed', { transcript: 'Ignored.', item_id: 'late' }));
   expect(events.onFinal).toHaveBeenCalledOnce();
 });
@@ -200,25 +213,79 @@ it('closes the microphone and offers another attempt after the data channel disc
   input.stop();
 });
 
-it('sends the first completed turn to Codex and steers the active request on the next turn', async () => {
+it('sends the first committed turn and steers the next even when their finals arrive in reverse', async () => {
   const { input, channel, events } = setup();
   const busy = ref(false);
-  const ai = { busy: computed(() => busy.value), send: vi.fn(), steer: vi.fn() };
+  const ai = {
+    busy: computed(() => busy.value),
+    send: vi.fn(() => {
+      busy.value = true;
+    }),
+    steer: vi.fn(),
+  };
   events.onFinal.mockImplementation((text: string) => deliverVoiceCommand(ai, text));
   await input.start();
   channel.onopen!();
   const receive = channel.onmessage!;
+  receive(committed('item-1', null));
+  receive(committed('item-2', 'item-1'));
   receive(frame('delta', { delta: 'Add bass' }));
   expect(ai.send).not.toHaveBeenCalled();
   const first = frame('completed', { transcript: 'Add bass.' });
-  receive(first);
-  busy.value = true;
-  receive(first);
   const next = frame('completed', { item_id: 'item-2', transcript: 'Keep it low.' });
   receive(next);
+  expect(ai.send).not.toHaveBeenCalled();
+  expect(ai.steer).not.toHaveBeenCalled();
+  receive(first);
+  receive(committed('item-1', null));
+  receive(first);
   receive(next);
   expect(ai.send).toHaveBeenCalledExactlyOnceWith('Add bass.');
   expect(ai.steer).toHaveBeenCalledExactlyOnceWith('Keep it low.');
+  input.stop();
+});
+
+it('holds early finals until their commits link to the first utterance', async () => {
+  const { input, channel, events } = setup();
+  await input.start();
+  channel.onopen!();
+  const receive = channel.onmessage!;
+  receive(frame('completed', { item_id: 'b', transcript: 'Then drums.' }));
+  receive(committed('b', 'a'));
+  receive(frame('completed', { item_id: 'a', transcript: 'First bass.' }));
+  expect(events.onFinal).not.toHaveBeenCalled();
+  receive(committed('a', null));
+  expect(events.onFinal.mock.calls).toEqual([['First bass.'], ['Then drums.']]);
+  input.stop();
+});
+
+it('skips an empty predecessor and releases the next committed turn', async () => {
+  const { input, channel, events } = setup();
+  await input.start();
+  channel.onopen!();
+  const receive = channel.onmessage!;
+  receive(committed('silent', null));
+  receive(committed('next', 'silent'));
+  receive(frame('completed', { item_id: 'next', transcript: 'Add piano.' }));
+  expect(events.onFinal).not.toHaveBeenCalled();
+  receive(frame('completed', { item_id: 'silent', transcript: '  ' }));
+  expect(events.onFinal).toHaveBeenCalledExactlyOnceWith('Add piano.');
+  input.stop();
+});
+
+it('discards pending finals when stopped even if a missing predecessor arrives later', async () => {
+  const { input, channel, events } = setup();
+  await input.start();
+  channel.onopen!();
+  const receive = channel.onmessage!;
+  receive(committed('first', null));
+  receive(committed('later', 'first'));
+  receive(frame('completed', { item_id: 'later', transcript: 'Lower it.' }));
+  input.stop();
+  await input.start();
+  channel.onopen!();
+  receive(frame('completed', { item_id: 'first', transcript: 'Add bass.' }));
+  expect(events.onFinal).not.toHaveBeenCalled();
   input.stop();
 });
 
