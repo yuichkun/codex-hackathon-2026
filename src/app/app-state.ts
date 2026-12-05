@@ -1,14 +1,16 @@
 // Connects the immutable project and editor session to the host and playback engine.
 // Only project changes compile a new plan. Transport feedback never triggers a recompile.
-import { computed, ref, shallowRef } from 'vue';
+import { computed, ref, shallowRef, triggerRef } from 'vue';
 import { demoProject } from '../core/fixtures.ts';
 import type { Transaction } from '../core/ops.ts';
-import { emptySession } from '../core/schema.ts';
+import { emptySession, type ControlValue, type CurvePoint } from '../core/schema.ts';
 import { createStore } from '../core/store.ts';
 import { createFakeEngine } from '../engine/fake/index.ts';
 import { compilePlan } from '../engine/plan.ts';
 import type { EngineCommand, EngineConnection, EngineEvent } from '../engine/protocol.ts';
 import type { HostApi } from '../host/api.ts';
+import { attachSkills } from '../skills/attach.ts';
+import { createSkillRuntime } from '../skills/runtime.ts';
 import { createPluginControls } from './plugins.ts';
 
 export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine) {
@@ -31,6 +33,26 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
       (item) => item.id === session.value.focusedRegion,
     );
     return region?.kind === 'notes' ? region : undefined;
+  });
+
+  const attachment = shallowRef<ReturnType<typeof attachSkills>>();
+  const skills = computed(() =>
+    Array.from(attachment.value?.catalog ?? [], ([name, description]) => ({
+      name,
+      ...description,
+    })),
+  );
+  const focusedSkill = computed(() => {
+    const source = focusedRegion.value?.source;
+    return source?.kind === 'skill' ? attachment.value?.catalog.get(source.skill) : undefined;
+  });
+  const skillRegionId = computed(() => {
+    const region = focusedRegion.value;
+    return region?.source.kind === 'skill' ? region.id : undefined;
+  });
+  const focusedSkillStatus = computed(() => {
+    const region = skillRegionId.value;
+    return region ? attachment.value?.regions.get(region) : undefined;
   });
 
   let engine = host.engine ?? makeFakeEngine();
@@ -188,6 +210,62 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
     return result;
   }
 
+  function placeSkill(name: string) {
+    const track = store.session.selection.tracks[0];
+    const skill = attachment.value?.catalog.get(name);
+    if (!track || !skill) return;
+    const { start, length } = store.project.loop;
+    const result = commit({
+      author: { kind: 'human' },
+      label: `Place ${skill.title}`,
+      ops: [{ op: 'placeSkill', track, start, length, skill: name, name: skill.title }],
+    });
+    const region = result.ok && result.created[0];
+    if (region)
+      store.setSession({
+        focusedRegion: region,
+        selection: { ...store.session.selection, tracks: [track], regions: [region], notes: [] },
+      });
+  }
+
+  // Bind a panel's callbacks to its region. Finishing an old panel's gesture during
+  // unmount must never send its last value to the region that just gained focus.
+  const skillPanelEvents = computed(() => {
+    const region = skillRegionId.value;
+    if (!region) return {};
+    let gesture: string | undefined;
+    let lastPreview: string | undefined;
+    return {
+      values(values: Record<string, ControlValue>, { live }: { live: boolean }) {
+        const encoded = JSON.stringify(values);
+        if (live) gesture ??= crypto.randomUUID();
+        if (live || encoded !== lastPreview)
+          commit({
+            author: { kind: 'human' },
+            label: 'Set skill values',
+            gesture,
+            ops: [{ op: 'setSkill', region, values }],
+          });
+        if (!live) gesture = undefined;
+        lastPreview = live ? encoded : undefined;
+      },
+      curve(name: string, points: CurvePoint[] | null) {
+        commit({
+          author: { kind: 'human' },
+          label: 'Set skill curve',
+          ops: [{ op: 'setSkill', region, curves: { [name]: points } }],
+        });
+      },
+      detach() {
+        commit({
+          author: { kind: 'human' },
+          label: 'Detach skill',
+          ops: [{ op: 'detachSkill', region }],
+        });
+      },
+    };
+  });
+
   function audition({ pitch, velocity, on }: { pitch: number; velocity: number; on: boolean }) {
     if (on) {
       const track = focusedTrack.value?.id;
@@ -205,6 +283,14 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
   focusFirstRegion();
   subscribeEngine();
   const loaded = openLastProject();
+  // Opening a saved project wins over generating the initial fixture's skill regions.
+  void loaded.then(() => {
+    if (disposed) return;
+    const attached = attachSkills(store, createSkillRuntime(), host.skills);
+    attachment.value = attached;
+    attached.subscribe(() => triggerRef(attachment));
+    void attached.ready.catch(showError);
+  });
   let saving = Promise.resolve();
   function save() {
     // Preserve shortcut order even when two writes overlap on disk.
@@ -223,6 +309,7 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
     if (frame !== undefined) cancelAnimationFrame(frame);
     unsubscribeEngine?.();
     unsubscribeStore();
+    attachment.value?.dispose();
     if (engine.kind === 'fake') engine.send({ cmd: 'quit' });
     else {
       for (const [pitch, track] of auditionTracks) engine.send({ cmd: 'noteOff', track, pitch });
@@ -237,6 +324,11 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
     session,
     history,
     focusedRegion,
+    skills,
+    focusedSkill,
+    focusedSkillStatus,
+    skillPanelEvents,
+    placeSkill,
     engineKind,
     error,
     canUndo,
