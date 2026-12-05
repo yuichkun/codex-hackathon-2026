@@ -12,6 +12,8 @@ juce_add_binary_data(BeatEntryPage SOURCES
     ../index.html
     ../app.js
     ../rhythm.js
+    ../performances.js
+    ../groove-examples.js
     ../timeline.js
     ../candidates.js
     ../inpaint.js

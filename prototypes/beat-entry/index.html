@@ -142,12 +142,26 @@
       .edit-toggle { font: 500 13px system-ui, sans-serif; padding: 0 7px; height: 36px; }
       .edit-toggle[aria-pressed=true] { text-decoration: underline; text-underline-offset: 3px; }
       .editor-bar .edit-toggle:first-of-type { margin-left: auto; }
+      .performance-tools { display: flex; align-items: center; }
+      .performance-tools button { width: 34px; height: 40px; display: grid; place-items: center; }
+      .performance-tools button:disabled { opacity: .5; }
+      .performance-tools button[data-loaded] { box-shadow: inset 0 -2px var(--ink); }
+      .performance-tools svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+      .performance-status { margin: 0; padding: 6px 12px; font: 13px system-ui, sans-serif; border-bottom: 1px solid var(--line); }
+      @media (max-width: 480px) {
+        .color-palette { padding-inline: 3px; }
+        .color-palette button { width: 28px; }
+        .performance-tools button { width: 28px; }
+        .close { width: 30px; }
+      }
     </style>
     <link rel="stylesheet" href="./timeline.css">
     <link rel="stylesheet" href="./candidates.css">
     <link rel="stylesheet" href="./inpaint.css">
     <script defer src="./audio/drums.js"></script>
     <script defer src="./audio/midi-input.js"></script>
+    <script defer src="./performances.js"></script>
+    <script defer src="./groove-examples.js"></script>
     <script defer src="./rhythm.js"></script>
     <script defer src="./transport.js"></script>
     <script defer src="./timeline.js"></script>
@@ -171,10 +185,20 @@
             <button type="button" data-color="blue" aria-label="青" aria-pressed="false"></button>
             <button type="button" data-color="yellow" aria-label="黄" aria-pressed="false"></button>
           </div>
+          <div class="performance-tools" role="group" aria-label="実演MIDI">
+            <button type="button" class="performance-examples" aria-label="実演例を読み込む" title="Google Groove MIDI Dataset のビートとフィルを読み込む">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 17H6a4.5 4.5 0 0 1-.6-9A6.5 6.5 0 0 1 18 7.5a4.8 4.8 0 0 1 .5 9.5H18M12 11v10m-3.5-3.5L12 21l3.5-3.5"/></svg>
+            </button>
+            <button type="button" class="performance-import" aria-label="実演MIDIを読み込む">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 18V6a1 1 0 0 1 1-1h5l2 2.5h9a1 1 0 0 1 1 1V10M2.5 19l3-7h16l-3 7z"/></svg>
+            </button>
+            <input type="file" class="performance-file" accept=".mid,.midi,audio/midi,audio/x-midi" hidden>
+          </div>
           <button class="confirm" type="button" disabled>決定</button>
           <button type="button" class="edit-toggle" aria-pressed="false" hidden>Edit</button>
           <button class="close" type="button" aria-label="タイムラインに戻る"></button>
         </div>
+        <p class="performance-status" role="status" hidden></p>
         <div class="editor-panes">
           <section class="image-pane" tabindex="0" aria-label="リズムのイメージ" aria-description="上で色を選び、クリックまたはドラッグで丸を配置。キーボードでは矢印で移動し、スペースまたはEnterで配置。">
             <div class="marks" aria-hidden="true"></div>

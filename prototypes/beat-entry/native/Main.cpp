@@ -19,6 +19,8 @@ std::optional<Browser::Resource> loadResource(const juce::String& path)
         {"/", "text/html", BinaryData::index_html, BinaryData::index_htmlSize},
         {"/app.js", "text/javascript", BinaryData::app_js, BinaryData::app_jsSize},
         {"/rhythm.js", "text/javascript", BinaryData::rhythm_js, BinaryData::rhythm_jsSize},
+        {"/performances.js", "text/javascript", BinaryData::performances_js, BinaryData::performances_jsSize},
+        {"/groove-examples.js", "text/javascript", BinaryData::grooveexamples_js, BinaryData::grooveexamples_jsSize},
         {"/timeline.js", "text/javascript", BinaryData::timeline_js, BinaryData::timeline_jsSize},
         {"/candidates.js", "text/javascript", BinaryData::candidates_js, BinaryData::candidates_jsSize},
         {"/inpaint.js", "text/javascript", BinaryData::inpaint_js, BinaryData::inpaint_jsSize},
@@ -38,7 +40,13 @@ std::optional<Browser::Resource> loadResource(const juce::String& path)
         if (path == asset.path)
         {
             const auto* begin = reinterpret_cast<const std::byte*>(asset.data);
-            return Browser::Resource{{begin, begin + asset.size}, asset.type};
+            // WebKitGTK's custom URI scheme can ignore HTML encoding declarations.
+            // The UTF-8 signature lets the page and its classic scripts decode Japanese.
+            std::vector<std::byte> bytes;
+            if (path == "/")
+                bytes = {std::byte{0xef}, std::byte{0xbb}, std::byte{0xbf}};
+            bytes.insert(bytes.end(), begin, begin + asset.size);
+            return Browser::Resource{std::move(bytes), asset.type};
         }
     }
 

@@ -118,16 +118,18 @@
         const i = row * steps + event.step;
         velocities[i] = Math.max(velocities[i], event.velocity);
       }
-      let changed = false;
       for (let i = 0; i < velocities.length; i++) {
         if (velocities[i] === card.velocities[i]) continue;
         const velocity = velocities[i];
         card.cells[i].style.opacity = velocity ? 0.32 + 0.68 * velocity / 127 : 0;
-        changed = true;
       }
       card.velocities = velocities;
-      card.events = events;
-      if (changed && active === card) transport.update(card.owner, events, steps);
+      const previous = card.events;
+      card.events = events.map(({ step, note, velocity, offset = 0 }) => ({ step, note, velocity, offset }));
+      if (active === card && (previous.length !== card.events.length || card.events.some((hit, i) => {
+        const old = previous[i];
+        return hit.step !== old.step || hit.note !== old.note || hit.velocity !== old.velocity || hit.offset !== old.offset;
+      }))) transport.update(card.owner, card.events, steps);
     }
 
     return {

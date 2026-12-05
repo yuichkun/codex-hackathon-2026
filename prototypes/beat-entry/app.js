@@ -32,6 +32,79 @@
   });
   const previews = setupCandidates(editor.querySelector('.candidate-strip'), { onApply: applyPreview, transport });
   const edit = setupInpaint(editor.querySelector('.inpaint-host'), { onRegenerate: repaint, onChangeNote: toggleNote, transport });
+  const examplesButton = editor.querySelector('.performance-examples');
+  const importButton = editor.querySelector('.performance-import');
+  const midiFile = editor.querySelector('.performance-file');
+  const importStatus = editor.querySelector('.performance-status');
+  const library = window.beatPerformances;
+  const examplesTitle = examplesButton.title;
+  let fileKind = 'beat';
+
+  function libraryChanged() {
+    importStatus.hidden = true;
+    if (editor.open && !editMode && current() && sketchIsConfirmed(current())) updateCandidates();
+  }
+
+  function showImportError(message) {
+    importStatus.textContent = message;
+    importStatus.hidden = false;
+  }
+
+  examplesButton.addEventListener('click', async () => {
+    examplesButton.disabled = true;
+    examplesButton.setAttribute('aria-busy', 'true');
+    try {
+      const patterns = await window.loadGrooveExamples();
+      const undo = library.checkpoint();
+      library.loadPatterns(patterns);
+      examplesButton.dataset.loaded = '';
+      examplesButton.title = '読み込み済み · Groove MIDI Dataset · Google LLC · CC BY 4.0';
+      examplesButton.setAttribute('aria-label', examplesButton.title);
+      remember(null, () => {
+        undo();
+        delete examplesButton.dataset.loaded;
+        examplesButton.disabled = false;
+        examplesButton.title = examplesTitle;
+        examplesButton.setAttribute('aria-label', '実演例を読み込む');
+        libraryChanged();
+      });
+      libraryChanged();
+    } catch {
+      showImportError('実演例を取得できませんでした。もう一度試すか、フォルダからMIDIを読み込んでください。');
+    } finally {
+      examplesButton.removeAttribute('aria-busy');
+      examplesButton.disabled = examplesButton.hasAttribute('data-loaded');
+    }
+  });
+
+  importButton.addEventListener('click', () => {
+    fileKind = editMode ? 'fill' : 'beat';
+    midiFile.click();
+  });
+  midiFile.addEventListener('change', async () => {
+    const file = midiFile.files[0];
+    const kind = fileKind;
+    midiFile.value = '';
+    if (!file) return;
+    try {
+      const bytes = await file.arrayBuffer();
+      const previous = library.getPatterns();
+      const undo = library.checkpoint();
+      library.importMidi(bytes, { name: file.name, kind });
+      importStatus.hidden = true;
+      if (library.getPatterns() === previous) return;
+      const previouslyLoaded = importButton.hasAttribute('data-loaded');
+      importButton.dataset.loaded = '';
+      remember(null, () => {
+        undo();
+        importButton.toggleAttribute('data-loaded', previouslyLoaded);
+        libraryChanged();
+      });
+      libraryChanged();
+    } catch {
+      showImportError('このMIDIを読み込めませんでした。4/4拍子で、対応するドラムの打点を含むファイルを選んでください。');
+    }
+  });
 
   const ruler = document.querySelector('.ruler');
   for (let slot = 0; slot < 8; slot++) ruler.append(document.createElement('i'));
@@ -54,7 +127,7 @@
 
   function remember(slot, restore) {
     undoStack.push({ slot, restore });
-    // Past edits can hold entire decoded samples. Release old references as the session grows.
+    // Past edits can hold entire decoded examplesButton. Release old references as the session grows.
     if (undoStack.length > 128) undoStack.shift();
   }
 
@@ -148,7 +221,8 @@
     const first = events.filter(event => event.step < 16);
     return first.length === candidate.length && first.every((event, index) => {
       const other = candidate[index];
-      return event.note === other.note && event.step === other.step && event.velocity === other.velocity;
+      return event.note === other.note && event.step === other.step && event.velocity === other.velocity
+        && (event.offset ?? 0) === (other.offset ?? 0);
     });
   }
 
@@ -203,7 +277,7 @@
     const existing = region.events.findIndex(event => event.step === step && event.note === note);
     rememberFields(activeSlot, 'events', 'chosen');
     if (existing >= 0) {
-      region.events = region.events.filter((_, index) => index !== existing);
+      region.events = region.events.filter(event => event.step !== step || event.note !== note);
     } else {
       region.events = [...region.events, { step, note, velocity: 96 }]
         .sort((left, right) => left.step - right.step || left.note - right.note);
@@ -214,6 +288,8 @@
   function setMode(editing) {
     const region = current();
     editMode = editing;
+    importButton.title = editing ? 'フィルの実演MIDIを読み込む' : 'ビートの実演MIDIを読み込む';
+    importButton.setAttribute('aria-label', importButton.title);
     editButton.hidden = !region.applied;
     editButton.setAttribute('aria-pressed', String(editing));
     sketch.hidden = palette.hidden = confirm.hidden = editing;
