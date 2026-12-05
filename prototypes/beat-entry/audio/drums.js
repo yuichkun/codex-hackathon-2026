@@ -4,7 +4,7 @@
   const scriptURL = document.currentScript?.src;
   const sampleRoot = scriptURL ? new URL('./', scriptURL) : new URL('audio/', document.baseURI);
   const voices = new Map([[36, 'kick.wav'], [38, 'snare.wav'], [42, 'hat.wav']].map(
-    ([note, file]) => [note, { file, buffer: null, loading: null, revision: 0 }]
+    ([note, file]) => [note, { file, defaultBuffer: null, replacement: null, loading: null, revision: 0 }]
   ));
   const pending = [];
   let context = null;
@@ -28,16 +28,15 @@
   }
 
   function loadDefault(voice) {
-    if (voice.buffer) return Promise.resolve();
+    if (voice.defaultBuffer) return Promise.resolve();
     if (!voice.loading) {
       voice.loading = (async () => {
         const response = await fetch(new URL(voice.file, sampleRoot));
         if (!response.ok) throw new Error('Could not load ' + voice.file + ' (HTTP ' + response.status + ')');
-        const buffer = await decode(await response.arrayBuffer());
-        // A replacement can finish decoding while the initial kit is loading.
-        if (!voice.buffer) voice.buffer = buffer;
+        // Keep the shipped sound available even if a replacement wins during kit loading.
+        voice.defaultBuffer = await decode(await response.arrayBuffer());
       })().catch(error => {
-        if (!voice.buffer) throw error;
+        if (!voice.replacement) throw error;
       }).finally(() => {
         voice.loading = null;
       });
@@ -48,7 +47,7 @@
   function play(voice, velocity, time) {
     const source = context.createBufferSource();
     const gain = context.createGain();
-    source.buffer = voice.buffer;
+    source.buffer = voice.replacement?.buffer ?? voice.defaultBuffer;
     gain.gain.value = velocity / 127;
     source.connect(gain);
     gain.connect(context.destination);
@@ -124,7 +123,17 @@
       throw new TypeError('Expected a File, ArrayBuffer, or AudioBuffer');
     }
     if (revision !== voice.revision) return false;
-    voice.buffer = buffer;
+    const previous = voice.replacement;
+    const id = Symbol();
+    voice.replacement = { id, buffer };
+    function undo() {
+      if (voice.replacement?.id !== id) return false;
+      // A decode started before undo must not overwrite the restored sound.
+      voice.revision++;
+      voice.replacement = previous;
+      return true;
+    }
+    window.dispatchEvent(new CustomEvent('beat-entry:sample-replaced', { detail: { note, undo } }));
     return true;
   }
 

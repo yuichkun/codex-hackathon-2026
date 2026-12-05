@@ -2,6 +2,7 @@
   'use strict';
 
   const regions = new Map();
+  const undoStack = [];
   const editor = document.querySelector('dialog');
   const sketch = editor.querySelector('.editor-panes');
   const palette = editor.querySelector('.color-palette');
@@ -15,8 +16,20 @@
   let editMode = false;
   let redraw = null;
 
-  const brush = setupBrush(palette, editor.querySelector('.image-pane'), sketchChanged);
-  const pad = setupDirectionPad(editor.querySelector('.direction-pane'), directionChanged);
+  const brush = setupBrush(palette, editor.querySelector('.image-pane'), sketchChanged, () => {
+    const region = current();
+    const length = region.marks.length;
+    remember(activeSlot, () => { region.marks.length = length; });
+  });
+  const pad = setupDirectionPad(editor.querySelector('.direction-pane'), directionChanged, () => {
+    const region = current();
+    const { direction, candidates } = region;
+    remember(activeSlot, () => {
+      if (region.direction.density === direction.density && region.direction.tension === direction.tension) return false;
+      region.direction = direction;
+      region.candidates = candidates;
+    });
+  });
   const previews = setupCandidates(editor.querySelector('.candidate-strip'), { onApply: applyPreview, transport });
   const edit = setupInpaint(editor.querySelector('.inpaint-host'), { onRegenerate: repaint, onChangeNote: toggleNote, transport });
 
@@ -24,16 +37,77 @@
   for (let slot = 0; slot < 8; slot++) ruler.append(document.createElement('i'));
   const timeline = setupTimeline(document.querySelector('.lane'), regions, {
     transport,
-    createRegion: () => ({ bars: 1, marks: [], direction: { density: 0.5, tension: 0.5 },
-      events: [], confirmed: null, mapping: {}, candidates: [], chosen: null, applied: false, paintSeed: 0 }),
+    createRegion(slot) {
+      remember(slot, () => regions.delete(slot));
+      return { bars: 1, marks: [], direction: { density: 0.5, tension: 0.5 },
+        events: [], confirmed: null, mapping: {}, candidates: [], chosen: null, applied: false, paintSeed: 0 };
+    },
     openRegion,
     onLengthChange(slot, length) {
       const region = regions.get(slot);
+      rememberFields(slot, 'bars', 'events');
       region.events = rhythm.extend(region.events, region.bars, length, region.direction);
       region.bars = length;
       refreshSong();
     }
   });
+
+  function remember(slot, restore) {
+    undoStack.push({ slot, restore });
+    // Past edits can hold entire decoded samples. Release old references as the session grows.
+    if (undoStack.length > 128) undoStack.shift();
+  }
+
+  // These fields are replaced on edit. Keeping the prior values also preserves generated velocities and seeds.
+  function rememberFields(slot, ...fields) {
+    const region = regions.get(slot);
+    const before = Object.fromEntries(fields.map(field => [field, region[field]]));
+    remember(slot, () => Object.assign(region, before));
+  }
+
+  window.addEventListener('beat-entry:sample-replaced', event => {
+    if (typeof event.detail?.undo === 'function') remember(null, event.detail.undo);
+  });
+
+  document.addEventListener('keydown', event => {
+    if (event.defaultPrevented || event.isComposing || event.key.toLowerCase() !== 'z'
+      || event.ctrlKey === event.metaKey || event.shiftKey || event.altKey) return;
+    const target = event.target;
+    if (target instanceof Element && (target.isContentEditable || target.closest('input,textarea,select,[role="textbox"]'))) return;
+
+    while (undoStack.length) {
+      const { slot, restore } = undoStack.pop();
+      if (restore() === false) continue;
+      event.preventDefault();
+      if (slot !== null) refreshAfterUndo(slot);
+      return;
+    }
+  });
+
+  function refreshAfterUndo(slot) {
+    const region = regions.get(slot);
+    const focused = document.activeElement?.closest('.lane button,.arr-resize');
+    const focusSlot = focused?.dataset.openSlot ?? focused?.dataset.resizeSlot ?? focused?.dataset.playSlot;
+    if (!region?.events.length) transport.stop('timeline-' + slot);
+    timeline.render();
+    refreshSong();
+
+    if (editor.open && activeSlot === slot) {
+      if (redraw !== null) cancelAnimationFrame(redraw);
+      redraw = null;
+      if (!region) {
+        brush.close();
+        pad.close();
+        editor.close();
+      } else {
+        brush.open(region);
+        pad.open(region);
+        setMode(editMode && region.applied);
+      }
+    } else if (!editor.open && focusSlot !== undefined) {
+      timeline.focusSlot(focusSlot);
+    }
+  }
 
   function current() { return regions.get(activeSlot); }
   function sketchIsConfirmed(region) { return region.confirmed?.marks.length === region.marks.length; }
@@ -83,6 +157,7 @@
     if (!region || !editor.open || confirm.disabled) return;
     // Unlock from the gesture before notifying synchronous MIDI consumers.
     window.beatDrums.enableAudio().catch(error => console.warn('Drum audio unavailable', error));
+    rememberFields(activeSlot, 'confirmed', 'mapping', 'candidates');
     region.confirmed = Object.freeze({
       slot: activeSlot,
       marks: Object.freeze(region.marks.map(mark => Object.freeze({ ...mark }))),
@@ -96,7 +171,11 @@
 
   function applyPreview(index) {
     const region = current();
-    const firstBar = region.candidates[index].map(event => ({ ...event }));
+    const candidate = region.candidates[index];
+    if (!region.applied || region.chosen !== index || !sameBar(region.events, candidate)) {
+      rememberFields(activeSlot, 'events', 'chosen', 'applied');
+    }
+    const firstBar = candidate.map(event => ({ ...event }));
     region.events = [...firstBar, ...region.events.filter(event => event.step >= 16)];
     region.chosen = index;
     region.applied = true;
@@ -114,6 +193,7 @@
 
   function repaint(selection) {
     const region = current();
+    rememberFields(activeSlot, 'events', 'chosen', 'paintSeed');
     region.events = rhythm.inpaint(region.events, selection, region.direction, ++region.paintSeed);
     return finishNoteEdit(region);
   }
@@ -121,11 +201,12 @@
   function toggleNote(step, note) {
     const region = current();
     const existing = region.events.findIndex(event => event.step === step && event.note === note);
+    rememberFields(activeSlot, 'events', 'chosen');
     if (existing >= 0) {
-      region.events.splice(existing, 1);
+      region.events = region.events.filter((_, index) => index !== existing);
     } else {
-      region.events.push({ step, note, velocity: 96 });
-      region.events.sort((left, right) => left.step - right.step || left.note - right.note);
+      region.events = [...region.events, { step, note, velocity: 96 }]
+        .sort((left, right) => left.step - right.step || left.note - right.note);
     }
     return finishNoteEdit(region);
   }

@@ -197,7 +197,7 @@
       </dialog>
     </main>
     <script>
-      function setupBrush(palette, surface, onChange) {
+      function setupBrush(palette, surface, onChange, beforeStroke) {
         const marks = surface.querySelector('.marks');
         const ghost = surface.querySelector('.brush-ghost');
         const buttons = [...palette.querySelectorAll('button[data-color]')];
@@ -221,6 +221,10 @@
         }
 
         function stamp(point) {
+          if (!stroke || !stroke.recorded) {
+            beforeStroke();
+            if (stroke) stroke.recorded = true;
+          }
           const mark = { color, x: point.x, y: point.y };
           region.marks.push(mark);
           drawMark(mark);
@@ -357,12 +361,13 @@
         };
       }
 
-      function setupDirectionPad(pane, onChange) {
+      function setupDirectionPad(pane, onChange, beforeChange) {
         const pad = pane.querySelector(".direction-pad");
         const area = pane.querySelector(".direction-area");
         const guide = pane.querySelector(".direction-guide line");
         let region = null;
         let pointer = null;
+        let recorded = false;
 
         function draw() {
           const { density, tension } = region.direction;
@@ -377,8 +382,12 @@
         }
 
         function update(density, tension) {
-          region.direction.density = Math.max(0, Math.min(1, density));
-          region.direction.tension = Math.max(0, Math.min(1, tension));
+          density = Math.max(0, Math.min(1, density));
+          tension = Math.max(0, Math.min(1, tension));
+          if (density === region.direction.density && tension === region.direction.tension) return;
+          if (pointer === null || !recorded) beforeChange();
+          recorded = pointer !== null;
+          region.direction = { density, tension };
           draw();
           onChange();
         }
@@ -394,6 +403,7 @@
         function release() {
           const id = pointer;
           pointer = null;
+          recorded = false;
           if (id !== null && pad.hasPointerCapture(id)) pad.releasePointerCapture(id);
         }
 
