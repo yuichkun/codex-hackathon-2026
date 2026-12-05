@@ -108,6 +108,23 @@ export interface NoteRegion extends RegionBase {
   notes: Note[];
   /** Pedal and other MIDI controllers recorded with the notes. */
   controllers: ControllerEvent[];
+  /**
+   * Pieces of sound files a skill placed in the region (a mashup, a chopped loop). They sound on
+   * the region's track next to the notes. Absent means none. Only a skill writes them.
+   */
+  slices?: AudioSlice[];
+}
+
+/** A piece of a sound file inside a note region. */
+export interface AudioSlice {
+  audio: AudioRef;
+  /** Where the piece starts, in ticks from the start of the region. */
+  at: Ticks;
+  length: Ticks;
+  /** Where in the file the piece starts, in seconds. */
+  offsetSec: number;
+  /** Default 0. */
+  gainDb: number;
 }
 
 export interface AudioRegion extends RegionBase {

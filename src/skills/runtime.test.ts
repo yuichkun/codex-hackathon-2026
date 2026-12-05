@@ -21,6 +21,7 @@ const data: SkillInputData = {
     surroundings: [],
   },
   material: [],
+  samples: [],
   seed: 7,
 };
 const pulse = defineSkill({

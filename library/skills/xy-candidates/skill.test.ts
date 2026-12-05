@@ -22,6 +22,7 @@ function input(values: Partial<Input['values']> = {}, length = 1920): Input {
     seed: 1,
     random: () => 0,
     material: [],
+    samples: [],
     value() {
       throw new Error('This skill has no number controls.');
     },

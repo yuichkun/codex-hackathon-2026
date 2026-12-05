@@ -19,6 +19,7 @@ function input(): SkillInput<typeof pulse.controls> {
       surroundings: [],
     },
     material: [],
+    samples: [],
     seed: 1,
     random: () => 0.5,
   };

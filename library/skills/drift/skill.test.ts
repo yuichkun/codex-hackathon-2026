@@ -19,6 +19,7 @@ function input(patch: Partial<Input['values']> = {}): Input {
     value: (name) => values[name],
     range: { length: 4 * 960 },
     material: [],
+    samples: [],
     seed: 1,
     random: () => 0.5,
     context: {

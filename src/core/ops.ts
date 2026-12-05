@@ -26,6 +26,7 @@ import type {
   SlotId,
   Ticks,
   TrackId,
+  AudioSlice,
 } from './schema.ts';
 
 /** A note to add. Missing fields take the defaults: velocity 80, offsets 0. The id is assigned. */
@@ -134,8 +135,17 @@ export type Op =
   | { op: 'removeNotes'; region: RegionId; notes: NoteId[] }
   /** Changes fields of existing notes: move, resize, set strength, humanize. */
   | { op: 'setNotes'; region: RegionId; notes: NotePatch[] }
-  /** Replaces everything in the region. All notes get new ids. */
-  | { op: 'replaceNotes'; region: RegionId; notes: NewNote[]; controllers?: ControllerEvent[] }
+  /**
+   * Replaces everything in the region. All notes get new ids. `slices` replaces the region's
+   * pieces of sound files too (absent: the region ends up with none).
+   */
+  | {
+      op: 'replaceNotes';
+      region: RegionId;
+      notes: NewNote[];
+      controllers?: ControllerEvent[];
+      slices?: AudioSlice[];
+    }
   | { op: 'setControllers'; region: RegionId; controllers: ControllerEvent[] }
   // ---- Lines (automation) -------------------------------------------------------------------
   /** Sets the whole line for a target of the track. Empty `points` removes the line. */

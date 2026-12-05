@@ -34,6 +34,7 @@ function input(patch: Partial<Input['values']> = {}, length = 3840, seed = 7): I
       surroundings: [],
     },
     material: [],
+    samples: [],
     seed,
     random() {
       state = (Math.imul(state, 1664525) + 1013904223) >>> 0;

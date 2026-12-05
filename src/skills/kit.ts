@@ -192,13 +192,48 @@ export interface SkillInput<C extends Controls> {
   context: SkillContext;
   /** The notes of each region given as material (a phrase the musician played), in that region's own time. */
   material: SkillNote[][];
+  /** The sound files of the sample library (<library>/samples/), to place pieces of with `audio`. */
+  samples: SkillSample[];
   seed: number;
   /** 0 <= x < 1, the same sequence for the same seed. Use it instead of Math.random. */
   random(): number;
 }
 
+/** A sound file of the sample library, as the skill sees it. What is known comes from its name and folder. */
+export interface SkillSample {
+  /** Give it back in a SkillSlice. */
+  id: string;
+  name: string;
+  /** Its length in seconds. */
+  seconds: number;
+  bpm?: number;
+  key?: string;
+  /** "drums", "bass", "vocals", or the name of its folder. */
+  kind?: string;
+  tags: string[];
+}
+
+/**
+ * A piece of a sample placed in the region. It plays at the file's own speed and pitch: there is
+ * no stretching, so pick samples whose bpm fits `context.tempoBpm`, or one-shots.
+ */
+export interface SkillSlice {
+  /** A SkillSample id. */
+  sample: string;
+  /** Where the piece starts, in ticks from the start of the region. */
+  at: number;
+  /** How long it sounds, in ticks. */
+  length: number;
+  /** Where in the file it starts, in seconds. Default 0. */
+  offsetSec?: number;
+  /** Default 0. */
+  gainDb?: number;
+}
+
 export interface SkillOutput {
   notes: SkillNote[];
+  /** Pieces of samples to sound in the region, next to the notes. */
+  audio?: SkillSlice[];
   /** MIDI controllers, ticks from the start of the region (64 = sustain pedal). */
   controllers?: { at: number; controller: number; value: number }[];
   /** One line shown under the controls: what the rule did ("5 groups, the last one cut short"). */

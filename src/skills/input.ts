@@ -107,6 +107,8 @@ export function buildSkillInput(
     values,
     curves,
     material,
+    // The sample library is not connected to the runtime yet.
+    samples: [],
     seed: source.seed,
     range: { length: item.length },
     context: {
