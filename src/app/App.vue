@@ -1,56 +1,171 @@
+<!-- Hosts the arrangement, transport and focused note editor for the current project. -->
 <script setup lang="ts">
-// The app's frame: where each view sits. The views themselves are separate components in
-// src/app/views/, each written against the contracts and tried on its own demo page (demos/).
-// Wiring the views to the store, the engine and the host is one task of its own; until then this
-// frame only shows where things go.
+import { onBeforeUnmount, onMounted } from 'vue';
+import { getHost } from '../host/index.ts';
+import { createAppState } from './app-state.ts';
+import PianoRollView from './views/PianoRollView.vue';
+import TimelineView from './views/TimelineView.vue';
+import TransportBar from './views/TransportBar.vue';
+
+const state = createAppState(getHost());
+const { project, session, focusedRegion, history, canUndo, canRedo, engineKind, error } = state;
+
+function onKeyDown(event: KeyboardEvent) {
+  if (event.defaultPrevented || event.isComposing || event.altKey) return;
+  const command = event.metaKey || event.ctrlKey;
+  const key = event.key.toLowerCase();
+  if (command && key === 's' && !event.shiftKey) {
+    event.preventDefault();
+    if (!event.repeat) void state.save();
+    return;
+  }
+
+  const target = event.target;
+  if (
+    target instanceof HTMLElement &&
+    (target.isContentEditable || target.closest('input, textarea, select'))
+  )
+    return;
+
+  if (command && key === 'z') {
+    event.preventDefault();
+    if (event.shiftKey) state.redo();
+    else state.undo();
+  } else if (!command && !event.shiftKey && key === ' ') {
+    event.preventDefault();
+    if (event.repeat) return;
+    if (session.value.playing) state.stop();
+    else state.play();
+  }
+}
+
+onMounted(() => window.addEventListener('keydown', onKeyDown));
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKeyDown);
+  state.dispose();
+});
 </script>
 
 <template>
-  <div class="frame">
-    <header class="area transport">Transport</header>
-    <main class="area timeline">Timeline</main>
-    <section class="area editor">Piano roll · Notation</section>
-    <aside class="area skill">Skill</aside>
-    <aside class="area ai">AI</aside>
+  <div class="studio">
+    <header class="project-bar">
+      <h1 :title="project.name">{{ project.name }}</h1>
+      <TransportBar
+        :project="project"
+        :session="session"
+        :engine="engineKind"
+        :history="history"
+        :can-undo="canUndo"
+        :can-redo="canRedo"
+        @play="state.play"
+        @stop="state.stop"
+        @record="state.record"
+        @seek="state.seek"
+        @transaction="state.commit"
+        @undo="state.undo"
+        @redo="state.redo"
+        @save="state.save"
+      />
+    </header>
+    <main>
+      <TimelineView
+        :project="project"
+        :session="session"
+        @transaction="state.commit"
+        @session="state.setSession"
+        @seek="state.seek"
+      />
+      <PianoRollView
+        v-if="focusedRegion"
+        :key="focusedRegion.id"
+        :project="project"
+        :session="session"
+        :region="focusedRegion"
+        @transaction="state.commit"
+        @session="state.setSession"
+        @audition="state.audition"
+      />
+      <p v-else class="empty-editor">Select a note region to open the piano roll.</p>
+    </main>
+    <p v-if="error" role="alert" class="error">{{ error }}</p>
   </div>
 </template>
 
 <style scoped>
-.frame {
+.studio {
+  min-height: 100%;
+  background: var(--panel);
+}
+.project-bar {
   display: grid;
-  grid-template:
-    'transport transport transport' 48px
-    'timeline timeline ai' minmax(160px, 1fr)
-    'editor skill ai' minmax(200px, 1.2fr)
-    / minmax(0, 1fr) 320px 340px;
-  height: 100vh;
-  gap: 1px;
-  background: var(--line);
-}
-.area {
+  grid-template-columns: minmax(80px, max-content) minmax(0, 1fr);
+  align-items: center;
+  position: sticky;
+  top: 0;
+  z-index: 5;
   background: var(--bg);
-  color: var(--muted);
-  padding: 12px;
-  font-size: 12px;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  min-width: 0;
-  min-height: 0;
+  border-bottom: 1px solid var(--line);
+}
+h1 {
+  margin: 0;
+  padding-inline: 16px;
+  max-width: 15ch;
   overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 18px;
+  letter-spacing: -0.04em;
 }
-.transport {
-  grid-area: transport;
+.project-bar :deep(.transport-bar) {
+  border: 0;
+  border-left: 1px solid var(--line);
 }
-.timeline {
-  grid-area: timeline;
+main {
+  display: grid;
+  gap: 12px;
+  padding: 12px;
 }
-.editor {
-  grid-area: editor;
+main > * {
+  min-width: 0;
 }
-.skill {
-  grid-area: skill;
+.empty-editor {
+  margin: 0;
+  padding: 36px 16px;
+  text-align: center;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  color: var(--muted);
 }
-.ai {
-  grid-area: ai;
+.error {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 6;
+  max-width: min(400px, calc(100vw - 32px));
+  margin: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--warning);
+  border-radius: var(--radius);
+  color: var(--warning);
+  background: var(--bg);
+}
+@media (max-width: 700px) {
+  .project-bar {
+    position: static;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  h1 {
+    padding-block: 8px;
+    max-width: 100%;
+  }
+  .project-bar :deep(.transport-bar) {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+  main {
+    gap: 8px;
+    padding: 8px;
+  }
 }
 </style>
