@@ -2,6 +2,7 @@
 // Only project changes compile a new plan. Transport feedback never triggers a recompile.
 import { computed, ref, shallowRef, triggerRef } from 'vue';
 import { createAiSession } from '../ai/session.ts';
+import { createToolSkills } from '../ai/skills-deps.ts';
 import { demoProject } from '../core/fixtures.ts';
 import type { HistoryStep, Transaction } from '../core/ops.ts';
 import {
@@ -9,6 +10,7 @@ import {
   PPQ,
   type ControlValue,
   type CurvePoint,
+  type Loop,
   type Session,
 } from '../core/schema.ts';
 import { createStore } from '../core/store.ts';
@@ -98,19 +100,11 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
   });
 
   let engine = host.engine ?? makeFakeEngine();
-  // T-29 supplies the authoring guide and runs skill previews against the library.
-  const skillAuthoringUnavailable = () =>
-    Promise.reject(new Error('Skill authoring is unavailable.'));
   const ai = createAiSession(host.ai, {
     store,
     engine: () => engine,
     prepareToListen,
-    skills: {
-      list: async () =>
-        (await host.skills.list()).map((skill) => skill.name).join('\n') || 'No skills.',
-      guide: skillAuthoringUnavailable,
-      trySkill: skillAuthoringUnavailable,
-    },
+    skills: createToolSkills(host.skills, store),
   });
   const plugins = createPluginControls(store, () => engine, showError);
   let unsubscribeEngine: (() => void) | undefined;
@@ -119,7 +113,8 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
   let frame: number | undefined;
   let sendingPlan: Promise<void> | undefined;
   let version = 0;
-  let planSent = false;
+  // MIDI and position events follow the last plan sent, including during a live loop edit.
+  let playbackLoop: Loop | undefined;
   let disposed = false;
   let projectFolder: string | undefined;
   const pending: EngineCommand[] = [];
@@ -159,7 +154,7 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
     if (disposed || target !== engine || plan.version !== version || snapshot !== store.project)
       return;
     target.send({ cmd: 'setPlan', plan });
-    planSent = true;
+    playbackLoop = plan.loop;
     for (const command of pending.splice(0)) target.send(command);
   }
 
@@ -194,7 +189,7 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
   }
 
   function send(command: EngineCommand) {
-    if (planSent) engine.send(command);
+    if (playbackLoop) engine.send(command);
     else pending.push(command);
   }
 
@@ -357,7 +352,12 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
       showError('Select a MIDI recording track first.');
       return;
     }
-    take = createRecording(track, playhead, store.project.loop, recordGrid.value);
+    take = createRecording(
+      track,
+      playhead,
+      () => playbackLoop ?? store.project.loop,
+      recordGrid.value,
+    );
     store.setSession({ recording: true, armedTrack: track });
     send({ cmd: 'record', on: true });
     send({ cmd: 'play' });

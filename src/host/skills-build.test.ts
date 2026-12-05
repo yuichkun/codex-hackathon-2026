@@ -88,6 +88,18 @@ describe('buildSkill', () => {
 });
 
 describe('watchSkills', () => {
+  it('lists the current source immediately after creation, a helper edit, and a build error', async () => {
+    watcher = await watchSkills({ library, repo }, () => {});
+    const helper = join(folder, 'melody.ts');
+    await write(helper, 'export const pitch = 60;');
+    await write(join(folder, 'skill.ts'), 'export { pitch as default } from "./melody";');
+    expect((await watcher.list())[0]?.code).toContain('60');
+    await write(helper, 'export const pitch = 72;');
+    expect((await watcher.list())[0]?.code).toContain('72');
+    await write(helper, 'export const pitch = ;');
+    expect(await watcher.list()).toMatchObject([{ name: 'pulse', error: expect.any(String) }]);
+  });
+
   it("seeds a fresh library and preserves the musician's edits on restart", async () => {
     const sample = join(repo, 'library/skills/pulse');
     await write(join(sample, 'README.md'), 'Sample pulse.\n');

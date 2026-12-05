@@ -246,6 +246,44 @@ describe('app-state', () => {
     },
   );
 
+  it('keeps only the last pass when looping is enabled during a recording', async () => {
+    const engine = recordingEngine('fake');
+    const app = createAppState(createBrowserHost(), () => engine.connection);
+    await app.loaded;
+    app.commit({
+      author: { kind: 'human' },
+      ops: [{ op: 'setProject', loop: { enabled: false, start: 240, length: 960 } }],
+    });
+    await vi.advanceTimersByTimeAsync(16);
+    app.selectRecordTrack('t1');
+    app.record(true);
+    engine.emit({
+      ev: 'midiIn',
+      track: 't1',
+      ticks: 600,
+      message: { type: 'noteOn', pitch: 90, velocity: 100 },
+    });
+
+    app.commit({ author: { kind: 'human' }, ops: [{ op: 'setProject', loop: { enabled: true } }] });
+    await vi.advanceTimersByTimeAsync(16);
+    engine.emit({ ev: 'position', ticks: 1190, playing: true });
+    engine.emit({ ev: 'position', ticks: 245, playing: true });
+    engine.emit({
+      ev: 'midiIn',
+      track: 't1',
+      ticks: 260,
+      message: { type: 'noteOn', pitch: 91, velocity: 96 },
+    });
+    app.stop();
+    engine.emit({ ev: 'position', ticks: 360, playing: false });
+    await vi.advanceTimersByTimeAsync(16);
+
+    const notes = engine.plans().at(-1)!.tracks[0]!.notes;
+    expect(notes.some((note) => note.pitch === 90)).toBe(false);
+    expect(notes).toContainEqual({ pitch: 91, velocity: 96, start: 260, length: 100 });
+    app.dispose();
+  });
+
   it('auditions piano keys on the track that owns the focused region', async () => {
     const engine = recordingEngine('fake');
     const app = createAppState(createBrowserHost(), () => engine.connection);
