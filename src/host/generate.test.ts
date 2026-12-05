@@ -1,14 +1,12 @@
 // Exercise both hops of generation using in-memory HTTP responses. Host tests use an
 // isolated library and a fake editor; the provider never needs a real credential or network.
-import { mkdtemp, readFile, readdir, rename, rm, symlink } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import type { WebContents } from 'electron';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { demoProject } from '../core/fixtures.ts';
-import { Samples } from '../engine/fake/render.ts';
-import { compilePlan } from '../engine/plan.ts';
-import { CHANNELS } from './api.ts';
+import { CHANNELS, type GenerateRequest } from './api.ts';
 import type { HostContext } from './context.ts';
 import { createElectronHost } from './electron-client.ts';
 import { falAceStep, register, takeFalProvider, type GenerateProvider } from './generate.ts';
@@ -22,8 +20,15 @@ import {
 const dummy = 'unit-test-placeholder';
 const prompt = 'mock instrumental';
 const mediaURL = 'https://v3b.fal.media/files/tests/mock.wav';
-const input = { prompt, durationSec: 8 };
-const request = { ...input, project: 'Song' };
+const input = { kind: 'cover' as const, prompt, strength: 0.75, bpm: 91.8, source: silentWave() };
+const request: GenerateRequest = {
+  kind: 'cover',
+  project: 'Song',
+  source: 'audio/unissued.wav',
+  prompt,
+  strength: 0.75,
+  bpm: 91.8,
+};
 
 function silentWave() {
   const bytes = Buffer.alloc(46);
@@ -48,34 +53,92 @@ function setupFetch() {
 }
 
 describe('ACE-Step requests', () => {
-  it.each([
-    [2, 5],
-    [8.25, 8.25],
-    [300, 240],
-  ])('sends %s seconds as %s', async (durationSec, duration) => {
+  it.each([false, true])(
+    'sends only the render and cover controls; accepts string or object results (object=%s)',
+    async (object) => {
+      const { fetch, generate } = setupFetch();
+      fetch.mockResolvedValueOnce(Response.json({ audio: object ? { url: mediaURL } : mediaURL }));
+      fetch.mockResolvedValueOnce(new Response(silentWave()));
+      const generated = await generate(input);
+      expect(generated.service).toBe('fal-ai/ace-step-1.5/cover');
+      expect(generated.bytes).toEqual(silentWave());
+      expect(fetch).toHaveBeenCalledTimes(2);
+      const [[postURL, post], [getURL, get]] = [fetch.mock.calls[0]!, fetch.mock.calls[1]!];
+      expect(postURL).toBe('https://fal.run/fal-ai/ace-step-1.5/cover');
+      expect(post).toMatchObject({ method: 'POST', redirect: 'manual' });
+      expect(new Headers(post!.headers).get('Authorization')).toBe('Key ' + dummy);
+      expect(new Headers(post!.headers).get('Content-Type')).toBe('application/json');
+      expect(JSON.parse(String(post!.body))).toEqual({
+        source_audio_url: 'data:audio/wav;base64,' + silentWave().toString('base64'),
+        lyrics: '[Instrumental]',
+        prompt,
+        cover_strength: 0.75,
+        bpm: 92,
+      });
+      expect(getURL).toBe(mediaURL);
+      expect(get).toMatchObject({
+        method: 'GET',
+        redirect: 'manual',
+        credentials: 'omit',
+        referrerPolicy: 'no-referrer',
+      });
+      expect(get!.body).toBeUndefined();
+      expect([...new Headers(get!.headers)]).toEqual([]);
+      expect(get!.signal).toBe(post!.signal);
+    },
+  );
+
+  it('posts only the requested relative time range and instrumental settings for Repaint', async () => {
     const { fetch, generate } = setupFetch();
-    fetch.mockResolvedValueOnce(Response.json({ audio: { url: mediaURL } }));
+    fetch.mockResolvedValueOnce(Response.json({ audio: mediaURL }));
     fetch.mockResolvedValueOnce(new Response(silentWave()));
-    const generated = await generate({ prompt, durationSec });
-    expect(generated.service).toBe('fal-ai/ace-step');
-    expect(generated.bytes).toEqual(silentWave());
-    expect(fetch).toHaveBeenCalledTimes(2);
-    const [[postURL, post], [getURL, get]] = [fetch.mock.calls[0]!, fetch.mock.calls[1]!];
-    expect(postURL).toBe('https://fal.run/fal-ai/ace-step');
-    expect(post).toMatchObject({ method: 'POST', redirect: 'manual' });
-    expect(new Headers(post!.headers).get('Authorization')).toBe('Key ' + dummy);
-    expect(new Headers(post!.headers).get('Content-Type')).toBe('application/json');
-    expect(JSON.parse(String(post!.body))).toEqual({ tags: prompt, lyrics: '[inst]', duration });
-    expect(getURL).toBe(mediaURL);
-    expect(get).toMatchObject({
-      method: 'GET',
-      redirect: 'manual',
-      credentials: 'omit',
-      referrerPolicy: 'no-referrer',
+    const result = await generate({
+      kind: 'repaint',
+      prompt,
+      source: silentWave(),
+      startSec: 0,
+      endSec: 1 / 8000,
     });
-    expect(get!.body).toBeUndefined();
-    expect([...new Headers(get!.headers)]).toEqual([]);
-    expect(get!.signal).toBe(post!.signal);
+    expect(result.service).toBe('fal-ai/ace-step-1.5/repaint');
+    expect(fetch.mock.calls[0]![0]).toBe('https://fal.run/fal-ai/ace-step-1.5/repaint');
+    expect(JSON.parse(String(fetch.mock.calls[0]![1]!.body))).toEqual({
+      source_audio_url: 'data:audio/wav;base64,' + silentWave().toString('base64'),
+      lyrics: '[Instrumental]',
+      prompt,
+      start_time: 0,
+      end_time: 1 / 8000,
+      repaint_strength: 1,
+    });
+  });
+
+  it('rejects explicit non-audio or mismatched types before import', async () => {
+    const { fetch, generate } = setupFetch();
+    fetch.mockResolvedValueOnce(
+      Response.json({ audio: { url: mediaURL, content_type: 'text/html' } }),
+    );
+    await expect(generate(input)).rejects.toThrow('unsupported audio format');
+    expect(fetch).toHaveBeenCalledTimes(1);
+    fetch.mockResolvedValueOnce(
+      Response.json({ audio: { url: mediaURL, content_type: 'audio/mpeg' } }),
+    );
+    fetch.mockResolvedValueOnce(
+      new Response('<html>Unavailable</html>', { headers: { 'Content-Type': 'text/html' } }),
+    );
+    await expect(generate(input)).rejects.toThrow('unsupported audio format');
+    fetch.mockResolvedValueOnce(
+      Response.json({ audio: { url: mediaURL, content_type: 'audio/mpeg' } }),
+    );
+    fetch.mockResolvedValueOnce(
+      new Response(silentWave(), { headers: { 'Content-Type': 'audio/wav' } }),
+    );
+    await expect(generate(input)).rejects.toThrow('format changed');
+    fetch.mockResolvedValueOnce(
+      Response.json({ audio: { url: mediaURL, content_type: 'audio/mpeg' } }),
+    );
+    fetch.mockResolvedValueOnce(
+      new Response(silentWave(), { headers: { 'Content-Type': 'application/octet-stream' } }),
+    );
+    await expect(generate(input)).rejects.toThrow('reported format');
   });
 
   it('accepts the provider bucket from the model documentation', async () => {
@@ -105,6 +168,17 @@ describe('ACE-Step requests', () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
+  it('rejects reflected service inputs even on an allowed download host', async () => {
+    const { generate, fetch } = setupFetch();
+    for (const value of [dummy, prompt, input.source.toString('base64')]) {
+      fetch.mockResolvedValueOnce(
+        Response.json({ audio: mediaURL + '?info=' + encodeURIComponent(value) }),
+      );
+      await expect(generate(input)).rejects.toThrow('unapproved');
+    }
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
   it.each([false, true])('refuses redirects at either hop (download=%s)', async (download) => {
     const { fetch, generate } = setupFetch();
     if (download) fetch.mockResolvedValueOnce(Response.json({ audio: { url: mediaURL } }));
@@ -128,6 +202,17 @@ describe('ACE-Step requests', () => {
     expect(message).not.toContain(dummy);
     expect(message).not.toContain(prompt);
     expect(message.length).toBeLessThanOrEqual('Generation service HTTP 429: '.length + 200);
+  });
+
+  it('hides echoed data URIs and raw base64 when reporting a rejected source render', async () => {
+    const { fetch, generate } = setupFetch();
+    const clip = silentWave().toString('base64');
+    for (const detail of ['input: data:audio/wav;base64,' + clip, 'invalid: ' + clip.slice(12)]) {
+      fetch.mockResolvedValueOnce(new Response(detail, { status: 422 }));
+      const failure = generate(input);
+      await expect(failure).rejects.toThrow('HTTP 422');
+      await expect(failure).rejects.not.toThrow(clip.slice(12, 30));
+    }
   });
 
   it('redacts a reflected key even when only its first characters fit in the excerpt', async () => {
@@ -161,7 +246,7 @@ describe('ACE-Step requests', () => {
     await expect(generate(input)).rejects.toThrow('too large');
     fetch.mockResolvedValueOnce(Response.json({ audio: { url: mediaURL } }));
     fetch.mockResolvedValueOnce(
-      new Response('small', { headers: { 'Content-Length': '1000000000' } }),
+      new Response(new Uint8Array(8), { headers: { 'Content-Length': '1000000000' } }),
     );
     await expect(generate(input)).rejects.toThrow('too large');
   });
@@ -186,7 +271,7 @@ describe('ACE-Step requests', () => {
     expect(cancel).toHaveBeenCalledTimes(1);
   });
 
-  it('applies one 120-second deadline across inference and download', async () => {
+  it('applies one 180-second deadline across inference and download', async () => {
     vi.useFakeTimers();
     const { fetch, generate } = setupFetch();
     try {
@@ -202,8 +287,8 @@ describe('ACE-Step requests', () => {
             });
           }),
       );
-      const timeout = expect(generate(input)).rejects.toThrow('120 seconds');
-      await vi.advanceTimersByTimeAsync(119_999);
+      const timeout = expect(generate(input)).rejects.toThrow('180 seconds');
+      await vi.advanceTimersByTimeAsync(179_999);
       expect(fetch).toHaveBeenCalledTimes(2);
       expect(fetch.mock.calls[1]![1]!.signal!.aborted).toBe(false);
       await vi.advanceTimersByTimeAsync(1);
@@ -216,7 +301,11 @@ describe('ACE-Step requests', () => {
   it('refuses invalid input, pre-aborted calls and missing credentials before a request', async () => {
     const { fetch, generate } = setupFetch();
     await expect(generate({ ...input, prompt: '  ' })).rejects.toThrow('Describe');
-    await expect(generate({ ...input, durationSec: NaN })).rejects.toThrow('duration');
+    await expect(generate({ ...input, strength: NaN })).rejects.toThrow('strength');
+    await expect(generate({ ...input, source: new Uint8Array() })).rejects.toThrow('source');
+    await expect(
+      generate({ kind: 'repaint', prompt, source: silentWave(), startSec: 1, endSec: 0 }),
+    ).rejects.toThrow('overlapping');
     await expect(generate({ ...input, signal: AbortSignal.abort() })).rejects.toThrow('canceled');
     await expect(falAceStep({ key: '', fetch })(input)).rejects.toThrow('FAL_KEY is not set.');
     expect(fetch).not.toHaveBeenCalled();
@@ -252,66 +341,64 @@ describe('generation IPC', () => {
     const [channel, handler] = handle.mock.calls[0]!;
     expect(channel).toBe(CHANNELS.generate);
     const event = { sender, senderFrame: mainFrame };
-    return (data = request, ipc = event, playback?: unknown) =>
-      handler(ipc as unknown as Parameters<typeof handler>[0], data, playback);
+    const invoke = (
+      data: GenerateRequest | string,
+      extra?: unknown,
+      arg?: unknown,
+      pendingNative?: unknown,
+      ipc = event,
+    ) => handler(ipc as unknown as Parameters<typeof handler>[0], data, extra, arg, pendingNative);
+    async function render() {
+      const { source, file } = await invoke('prepareSource', 'Song', 1 / 8000);
+      await writeFile(file, silentWave());
+      return source as string;
+    }
+    const generate = (data: GenerateRequest = request, ipc = event) =>
+      invoke(data, undefined, undefined, undefined, ipc);
+    return { generate, render, invoke };
   }
 
   it('saves the verified WAV and returns its project-relative reference', async () => {
-    const generate = host(async () => ({ bytes: silentWave(), service: 'mock' }));
-    const { audio, service } = await generate();
+    const { generate, render } = host(async (input) => {
+      expect(Buffer.from(input.source)).toEqual(silentWave());
+      return { bytes: silentWave(), service: 'mock' };
+    });
+    const { audio, service } = await generate({ ...request, source: await render() });
     expect(service).toBe('mock');
     expect(audio.durationSec).toBe(1 / 8000);
     expect(audio.file).toMatch(/^audio\/gen-.+\.wav$/);
     expect(await readFile(join(library, 'projects', 'Song', audio.file))).toEqual(silentWave());
   });
 
-  it('returns only the requested WAV bytes to the fallback player on explicit opt-in', async () => {
-    const wav = silentWave();
-    const pooled = Buffer.concat([wav, Buffer.from('unrelated mock data')]);
-    const bytes = pooled.subarray(0, wav.length);
-    const generate = host(async () => ({ bytes, service: 'mock' }));
-    expect(await generate()).not.toHaveProperty('bytes');
-    expect(await generate(request, undefined, 'true')).not.toHaveProperty('bytes');
-    const result = await generate(request, undefined, true);
-    expect(Buffer.from(result.bytes)).toEqual(wav);
-    expect(result.bytes.buffer.byteLength).toBe(wav.length);
-  });
-
-  it('plays the generated WAV through the fallback decoder and skips the byte copy on native playback', async () => {
-    const generate = host(async () => ({ bytes: silentWave(), service: 'mock' }));
+  it('exposes only a saved audio reference and service through the Electron client', async () => {
+    const { invoke: restyle } = host(async () => ({ bytes: silentWave(), service: 'mock' }));
     const storage = createStorage(library);
     const invoke = vi.fn(async (channel: string, ...args: unknown[]) => {
-      if (channel === CHANNELS.generate) {
-        return generate(args[0] as typeof request, undefined, args[1]);
-      }
+      if (channel === CHANNELS.generate)
+        return restyle(args[0] as string | GenerateRequest, args[1], args[2]);
       expect([channel, args[0]]).toEqual([CHANNELS.storage, 'pathOf']);
       return storage.pathOf(String(args[1]), String(args[2]));
     });
     const page = createElectronHost({ invoke, send: vi.fn(), on: () => () => {} });
-    const generated = await page.generate!.generate(request);
-    expect(invoke).toHaveBeenCalledWith(CHANNELS.generate, request, true);
+    const { source, file } = await page.generate!.prepareSource('Song', 1 / 8000);
+    await writeFile(file, silentWave());
+    const cover = { ...request, source };
+    const generated = await page.generate!.generate(cover);
+    expect(invoke).toHaveBeenCalledWith(CHANNELS.generate, cover);
     expect(Object.keys(generated).sort()).toEqual(['audio', 'service']);
-    const path = await page.storage.pathOf(request.project, generated.audio.file);
-    const decodeAudioData = vi.fn(async (bytes: ArrayBuffer) => {
-      expect(Buffer.from(bytes)).toEqual(silentWave());
-      return { duration: generated.audio.durationSec } as AudioBuffer;
-    });
-    await new Samples({ sampleRate: 8000, decodeAudioData }).load(path);
-    expect(decodeAudioData).toHaveBeenCalledOnce();
-    page.engine!.send({ cmd: 'setPlan', plan: compilePlan(demoProject, { version: 1 }) });
-    await page.generate!.generate(request);
-    expect(invoke).toHaveBeenLastCalledWith(CHANNELS.generate, request, false);
+    const path = await page.storage.pathOf('Song', generated.audio.file);
+    expect(await readFile(path)).toEqual(silentWave());
+    await expect(readFile(file)).rejects.toThrow();
+    await page.generate!.discardSource('Song', source);
   });
 
   it('rejects unrelated frames, projects and absent credentials with no disk changes', async () => {
     const fetch = vi.fn<typeof globalThis.fetch>();
-    const generate = host(falAceStep({ key: '', fetch }));
+    const { generate } = host(null);
     await expect(generate(request, { sender: { mainFrame: {} }, senderFrame: {} })).rejects.toThrow(
       'editor',
     );
-    await expect(generate({ ...request, project: 'Elsewhere' })).rejects.toThrow(
-      'Save or open the project',
-    );
+
     await expect(generate()).rejects.toThrow(
       'FAL_KEY is not set. Set it in the shell that runs vp run app.',
     );
@@ -319,10 +406,79 @@ describe('generation IPC', () => {
     expect(await readdir(join(library, 'projects', 'Song', 'audio'))).toEqual([]);
   });
 
+  it('cleans up a late native write after the Electron client discards a pending render', async () => {
+    const provider = vi.fn<GenerateProvider>();
+    const { invoke } = host(provider);
+    const page = createElectronHost({
+      invoke: (channel, ...args) => {
+        expect(channel).toBe(CHANNELS.generate);
+        return invoke(args[0] as string, args[1], args[2], args[3]);
+      },
+      send: vi.fn(),
+      on: () => () => {},
+    });
+    const restyle = page.generate!;
+    const { source, file } = await restyle.prepareSource('Song', 1 / 8000);
+    await expect(invoke('discardSource', 'Song', source, 'true')).rejects.toThrow('Invalid');
+    await restyle.discardSource('Song', source, true);
+    await writeFile(file, silentWave());
+    await restyle.discardSource('Song', source, false);
+    await expect(readFile(file)).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(provider).not.toHaveBeenCalled();
+  });
+
+  it('refuses other projects and unissued or traversing source names before any provider call', async () => {
+    const provider = vi.fn<GenerateProvider>();
+    const { generate, invoke, render } = host(provider);
+    await expect(invoke('prepareSource', 'Elsewhere', 1)).rejects.toThrow('Save or open');
+    for (const source of ['../other.wav', '/unapproved.wav', 'audio/other.wav']) {
+      await expect(generate({ ...request, source })).rejects.toThrow();
+    }
+    const source = await render();
+    await invoke('discardSource', 'Song', source);
+    await expect(generate({ ...request, source })).rejects.toThrow();
+    expect(provider).not.toHaveBeenCalled();
+    expect(await readdir(join(library, 'projects', 'Song', 'audio'))).toEqual([]);
+  });
+
+  it('enforces the reserved region duration on Repaint and releases the render', async () => {
+    const provider = vi.fn<GenerateProvider>();
+    const { generate, render } = host(provider);
+    await expect(
+      generate({
+        kind: 'repaint',
+        project: 'Song',
+        source: await render(),
+        prompt,
+        startSec: 0,
+        endSec: 10,
+      }),
+    ).rejects.toThrow();
+    expect(provider).not.toHaveBeenCalled();
+    expect(await readdir(join(library, 'projects', 'Song', 'audio'))).toEqual([]);
+  });
+
+  it('rejects disguised HTML and selections over 60 seconds without changing the project', async () => {
+    const mock = setupFetch();
+    const { generate, render, invoke } = host(mock.generate);
+    await expect(invoke('prepareSource', 'Song', 60.01)).rejects.toThrow('60');
+    expect(mock.fetch).not.toHaveBeenCalled();
+    mock.fetch.mockResolvedValueOnce(
+      Response.json({ audio: { url: mediaURL, content_type: 'audio/mpeg' } }),
+    );
+    mock.fetch.mockResolvedValueOnce(
+      new Response('<html>Unavailable</html>', { headers: { 'Content-Type': 'audio/mpeg' } }),
+    );
+    await expect(generate({ ...request, source: await render() })).rejects.toThrow();
+    expect(await readdir(join(library, 'projects', 'Song', 'audio'))).toEqual([]);
+    expect(await createStorage(library).loadProject('Song')).toEqual(demoProject);
+  });
+
   it('shows the missing-key message on a fresh, unsaved project', async () => {
     const fetch = vi.fn<typeof globalThis.fetch>();
     const current = vi.fn<IsCurrentProject>().mockReturnValue(false);
-    const generate = host(takeFalProvider({}, fetch), current);
+    const { generate, invoke } = host(takeFalProvider({}, fetch), current);
+    await expect(invoke('prepareSource', 'Unsaved', 1)).rejects.toThrow('FAL_KEY is not set.');
     await expect(generate({ ...request, project: 'Unsaved' })).rejects.toThrow(
       'FAL_KEY is not set. Set it in the shell that runs vp run app.',
     );
@@ -341,7 +497,7 @@ describe('generation IPC', () => {
       finish = resolve;
     });
     let project = 'Song';
-    const generate = host(
+    const { generate, render } = host(
       async () => {
         didStart();
         await finished;
@@ -349,7 +505,7 @@ describe('generation IPC', () => {
       },
       (_sender, name) => name === project,
     );
-    const first = generate();
+    const first = generate({ ...request, source: await render() });
     await started;
     await expect(generate()).rejects.toThrow('already in progress');
     project = 'Other';
@@ -488,4 +644,89 @@ describe('generation project storage', () => {
     await expect(save(silentWave())).rejects.toThrow(/symbolic links/i);
     expect(await readdir(audio + '-previous')).toEqual([]);
   });
+});
+
+it('sends only the selected PCM and saves the returned MP3 with the selected duration', async () => {
+  const library = await mkdtemp(join(tmpdir(), 'restyle-flow-'));
+  try {
+    const handle = vi.fn<HostContext['ipcMain']['handle']>();
+    const sender = { mainFrame: {} };
+    const event = { sender, senderFrame: sender.mainFrame };
+    const context = {
+      ipcMain: { handle },
+      paths: { repo: process.cwd(), library },
+      window: () => ({ webContents: sender }),
+    } as unknown as HostContext;
+    const { fetch, generate } = setupFetch();
+    // Two complete synthetic MPEG-1 Layer III frames, 128 kb/s at 44.1 kHz.
+    const frame = Buffer.alloc(417);
+    frame.set([0xff, 0xfb, 0x90, 0x00]);
+    const output = Buffer.concat([frame, frame]);
+    const outputURL = 'https://v3b.fal.media/files/tests/mock.mpga';
+    fetch.mockResolvedValueOnce(
+      Response.json({ audio: { url: outputURL, content_type: 'audio/mpeg' } }),
+    );
+    fetch.mockResolvedValueOnce(new Response(output));
+    register(context, registerStorage(context), generate);
+    const handlers = new Map(handle.mock.calls);
+    const page = createElectronHost({
+      invoke: async (channel, ...args) => {
+        const dispatch = handlers.get(channel)!;
+        return dispatch(
+          event as unknown as Parameters<typeof dispatch>[0],
+          ...structuredClone(args),
+        );
+      },
+      send: vi.fn(),
+      on: () => () => {},
+    });
+
+    const project = 'Selected folder';
+    await page.storage.saveProject(project, demoProject);
+    const sampleRate = 48000;
+    const selected = Buffer.from([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    // JUCE writes two 24-bit channels and appends a tail. Include distinct samples and
+    // a trailing metadata chunk so exact equality catches either leaving the editor.
+    function stereoWave(pcm: Buffer) {
+      const wav = Buffer.concat([silentWave().subarray(0, 44), pcm]);
+      wav.writeUInt32LE(wav.length - 8, 4);
+      wav.writeUInt16LE(2, 22);
+      wav.writeUInt32LE(sampleRate, 24);
+      wav.writeUInt32LE(sampleRate * 6, 28);
+      wav.writeUInt16LE(6, 32);
+      wav.writeUInt16LE(24, 34);
+      wav.writeUInt32LE(pcm.length, 40);
+      return wav;
+    }
+    const render = stereoWave(Buffer.concat([selected, Buffer.alloc(sampleRate * 6, 0x6e)]));
+    const withMetadata = Buffer.concat([render, Buffer.from('JUNK\x04\0\0\0meta', 'latin1')]);
+    withMetadata.writeUInt32LE(withMetadata.length - 8, 4);
+    const restyle = page.generate!;
+    const { file, source } = await restyle.prepareSource(project, 2 / sampleRate);
+    // The engine deletes its reservation and creates a new WAV at the same path.
+    await rm(file);
+    await writeFile(file, withMetadata, { flag: 'wx' });
+    const cover = { ...request, project, source };
+    const result = await restyle.generate(cover);
+    expect(result).toEqual({
+      audio: {
+        file: expect.stringMatching(/^audio\/gen-[\w-]+\.mp3$/),
+        durationSec: 2 / sampleRate,
+      },
+      service: 'fal-ai/ace-step-1.5/cover',
+    });
+    const stored = await page.storage.pathOf(project, result.audio.file);
+    expect(await readFile(stored)).toEqual(output);
+    await expect(readFile(file)).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(restyle.generate(cover)).rejects.toThrow(/not issued/);
+    expect(fetch.mock.calls.map(([url, init]) => [url, init?.method])).toEqual([
+      ['https://fal.run/fal-ai/ace-step-1.5/cover', 'POST'],
+      [outputURL, 'GET'],
+    ]);
+    expect(JSON.parse(String(fetch.mock.calls[0]![1]!.body)).source_audio_url).toBe(
+      'data:audio/wav;base64,' + stereoWave(selected).toString('base64'),
+    );
+  } finally {
+    await rm(library, { recursive: true, force: true });
+  }
 });

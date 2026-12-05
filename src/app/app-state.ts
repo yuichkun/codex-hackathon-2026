@@ -16,12 +16,13 @@ import {
 import { createStore } from '../core/store.ts';
 import { createFakeEngine } from '../engine/fake/index.ts';
 import { compilePlan } from '../engine/plan.ts';
-import type { EngineCommand, EngineConnection, EngineEvent } from '../engine/protocol.ts';
+import type { EngineCommand, EngineConnection, EngineEvent, Plan } from '../engine/protocol.ts';
 import type { HostApi } from '../host/api.ts';
 import { attachSkills } from '../skills/attach.ts';
 import { createSkillRuntime } from '../skills/runtime.ts';
 import { createPluginControls } from './plugins.ts';
 import { createRecording } from './record.ts';
+import { renderRestyleTrack, restyleTrackProject } from './render-restyle.ts';
 import { createSampleActions } from './views/samples/place.ts';
 
 export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine) {
@@ -119,6 +120,9 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
   let frame: number | undefined;
   let sendingPlan: Promise<void> | undefined;
   let version = 0;
+  let planSequence = 0;
+  let sentPlan: Plan | undefined;
+  let renderingSource = false;
   let sentProject: Project | null = null;
   let disposed = false;
   let projectFolder: string | undefined;
@@ -158,7 +162,9 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
     }
     if (disposed || target !== engine || plan.version !== version || snapshot !== store.project)
       return;
+    plan.version = ++planSequence;
     target.send({ cmd: 'setPlan', plan });
+    sentPlan = plan;
     sentProject = snapshot;
     for (const command of pending.splice(0)) target.send(command);
   }
@@ -204,6 +210,79 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
       frame = undefined;
       updatePlan();
     });
+  }
+
+  async function renderRestyleSource(snapshot: Project, regionId: string, file: string) {
+    if (renderingSource) throw new Error('A region is already being rendered.');
+    const native = engine;
+    if (native.kind !== 'native' || engineKind.value !== 'native')
+      throw new Error('Restyling needs the native Mac audio engine.');
+    const track = snapshot.tracks.find((item) => item.regions.some((r) => r.id === regionId));
+    const region = track?.regions.find((r) => r.id === regionId);
+    if (!track || !region || region.mute) throw new Error('Select an unmuted region to restyle.');
+    function verify() {
+      if (
+        disposed ||
+        engine !== native ||
+        store.project !== snapshot ||
+        store.session.selection.regions[0] !== regionId
+      ) {
+        throw new Error('The selected region changed. Try again.');
+      }
+      if (take || store.session.playing || store.session.recording) {
+        throw new Error('Stop playback and recording before restyling.');
+      }
+    }
+    renderingSource = true;
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const expired = new Promise<never>((_, reject) => {
+      timeout = setTimeout(
+        () => reject(new Error('Rendering the selected region timed out.')),
+        90_000,
+      );
+    });
+    // Race each step, so a late reply can never resume the export or send its audio.
+    const wait = <T>(work: Promise<T>) => Promise.race([work, expired]);
+    try {
+      verify();
+      await wait(prepareToListen());
+      verify();
+      // Capture only this track's plugin settings into an independent snapshot. Save can
+      // update the live document; this fresh single-region project never enters the store.
+      const subset = restyleTrackProject(snapshot, track, region);
+      const source = await wait(plugins.capture(subset, snapshot));
+      const sourceFile =
+        region.kind === 'audio'
+          ? await wait(host.storage.pathOf(projectFolder ?? snapshot.name, region.audio.file))
+          : undefined;
+      verify();
+      const base = sentPlan;
+      if (!base || sentProject !== snapshot) throw new Error('The engine is not ready to render.');
+      let appended = false;
+      await renderRestyleTrack({
+        engine: native,
+        source,
+        sourceFile,
+        destination: file,
+        base,
+        verify,
+        wait,
+        send(tracks) {
+          native.send({ cmd: 'setPlan', plan: { ...base, tracks, version: ++planSequence } });
+          appended = true;
+        },
+        restore() {
+          // A more recent edit may have replaced the temporary plan while plugins loaded.
+          if (appended && !disposed && engine === native && sentPlan === base) {
+            native.send({ cmd: 'setPlan', plan: { ...base, version: ++planSequence } });
+          }
+        },
+      });
+      verify();
+    } finally {
+      clearTimeout(timeout);
+      renderingSource = false;
+    }
   }
 
   function send(command: EngineCommand) {
@@ -527,6 +606,7 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
       return projectFolder ?? store.project.name;
     },
     sampleActions,
+    renderRestyleSource,
     store,
     plugins,
     project,

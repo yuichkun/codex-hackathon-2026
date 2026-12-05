@@ -1,72 +1,85 @@
-// Protect loop coordinates, selected-track placement and the atomic fallback track edit.
+// Verify the source target, region-relative repaint window and single-step placement.
 import { describe, expect, it } from 'vite-plus/test';
 import { demoProject } from '../core/fixtures.ts';
 import { PPQ } from '../core/schema.ts';
 import { createStore } from '../core/store.ts';
-import { generatedAudioTransaction, generationRange } from './generate.ts';
+import { restyleTarget, restyleTransaction } from './generate.ts';
 
-const audio = { file: 'audio/fixture.wav', durationSec: 5 };
-const prompt = 'Warm analog pad in a small room';
-const range = { start: PPQ * 2, length: PPQ };
+function fixture() {
+  const project = structuredClone(demoProject);
+  project.tempoBpm = 120;
+  Object.assign(project.tracks[0]!.regions[0]!, { start: 4 * PPQ, length: 4 * PPQ });
+  return project;
+}
 
-describe('generating audio for a loop', () => {
-  it('converts the loop to seconds using the tempo and displays exclusive bar boundaries', () => {
-    expect(generationRange(demoProject)).toEqual({
+describe('restyling the selected region', () => {
+  it('uses the named region, its owning track and the project tempo', () => {
+    expect(restyleTarget(demoProject, 'r1')).toMatchObject({
+      trackId: 't1',
+      trackName: 'Keys',
+      regionId: 'r1',
       start: 0,
       length: PPQ * 16,
+      label: 'Keys · Phrase · 9.6 s',
       durationSec: 9.6,
-      label: 'Bars 1–5 · 9.6 s',
+      bpm: 100,
     });
-    expect(
-      generationRange({
-        ...demoProject,
-        tempoBpm: 120,
-        meter: { numerator: 3, denominator: 4 },
-        loop: { enabled: false, start: 2 * PPQ, length: PPQ },
-      }),
-    ).toMatchObject({ durationSec: 0.5, label: 'Bars 1.3–2 · 0.5 s' });
+    expect(restyleTarget({ ...demoProject, tempoBpm: 122.75 }, 'r2')?.bpm).toBe(123);
+    expect(restyleTarget(demoProject, undefined)).toBeUndefined();
+    expect(restyleTarget(demoProject, 'missing')).toBeUndefined();
   });
 
-  it('uses the submitted range on the selected track and clips a longer file', () => {
-    const store = createStore(demoProject);
-    const tx = generatedAudioTransaction(store.project, range, 't2', prompt, audio);
-    expect(store.commit(tx).ok).toBe(true);
-    expect(store.project.tracks).toHaveLength(2);
-    expect(store.project.tracks[1]!.regions.at(-1)).toMatchObject({
-      kind: 'audio',
-      name: 'Warm analog pad in a sma',
-      ...range,
-      audio,
+  it('accepts 60 seconds and rejects one tick more, even when the repaint range is short', () => {
+    const project = fixture();
+    const region = project.tracks[0]!.regions[0]!;
+    project.loop = { enabled: true, start: region.start, length: PPQ };
+    region.length = 120 * PPQ;
+    expect(restyleTarget(project, region.id)).toMatchObject({
+      durationSec: 60,
+      tooLong: false,
+      repaint: { startSec: 0, endSec: 0.5 },
     });
-    expect(store.history).toHaveLength(1);
-    expect(store.history[0]!.author).toEqual({ kind: 'human' });
-    expect(store.undo()).toBe(true);
-    expect(store.project.tracks).toEqual(demoProject.tracks);
-    expect(store.history).toHaveLength(0);
+    region.length += 1;
+    expect(restyleTarget(project, region.id)?.tooLong).toBe(true);
   });
 
-  it('keeps intervening edits and undoes the new track and region together', () => {
-    const store = createStore(demoProject);
+  it.each([
+    { from: 0, length: 4, expected: undefined },
+    { from: 8, length: 1, expected: undefined },
+    { from: 2, length: 4, expected: { startSec: 0, endSec: 1 } },
+    { from: 5, length: 2, expected: { startSec: 0.5, endSec: 1.5 } },
+    { from: 7, length: 3, expected: { startSec: 1.5, endSec: 2 } },
+    { from: 0, length: 16, expected: { startSec: 0, endSec: 2 } },
+  ])(
+    'intersects a loop at quarter $from lasting $length with a region starting at quarter four',
+    ({ from, length, expected }) => {
+      const project = fixture();
+      project.loop = { enabled: true, start: from * PPQ, length: length * PPQ };
+      expect(restyleTarget(project, 'r1')!.repaint).toEqual(expected);
+    },
+  );
+
+  it('places a full-region take on a fresh track and preserves the original through one Undo', () => {
+    const store = createStore(fixture());
+    const target = restyleTarget(store.project, 'r1')!;
     store.commit({ author: { kind: 'human' }, ops: [{ op: 'addTrack', name: 'Bass' }] });
-    const before = store.project;
-    const tx = generatedAudioTransaction(store.project, range, undefined, 'Pad', audio);
-    expect(store.commit(tx).ok).toBe(true);
+    const prior = store.project.tracks;
+    const prompt = 'Real string quartet, warm and expressive';
+    const audio = { file: 'audio/mock-cover.mp3', durationSec: 2.1 };
+    const result = store.commit(restyleTransaction(store.project, target, prompt, audio));
+    expect(result.ok).toBe(true);
+    expect(store.project.tracks.slice(0, -1)).toEqual(prior);
     expect(store.project.tracks.at(-1)).toMatchObject({
-      name: 'Generated',
-      regions: [{ kind: 'audio', ...range, audio }],
+      name: 'Keys · AI',
+      regions: [
+        { kind: 'audio', name: prompt.slice(0, 24), start: 4 * PPQ, length: 4 * PPQ, audio },
+      ],
     });
+    const newId = result.ok && result.created[1];
+    expect(restyleTarget(store.project, String(newId))).toMatchObject({ trackName: 'Keys · AI' });
+    expect(store.history.at(-1)?.author).toEqual({ kind: 'human' });
     expect(store.undo()).toBe(true);
-    expect(store.project.tracks).toEqual(before.tracks);
-    expect(store.history).toHaveLength(1);
-  });
-
-  it('adds nothing when the chosen track was removed during generation', () => {
-    const store = createStore(demoProject);
-    store.commit({ author: { kind: 'human' }, ops: [{ op: 'removeTrack', track: 't2' }] });
-    const before = store.project;
-    const tx = generatedAudioTransaction(store.project, range, 't2', prompt, audio);
-    expect(store.commit(tx).ok).toBe(false);
-    expect(store.project).toBe(before);
+    expect(store.project.tracks).toEqual(prior);
     expect(store.history).toHaveLength(1);
   });
 });

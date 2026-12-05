@@ -22,6 +22,7 @@ import { PPQ } from '../core/schema.ts';
 import type { PluginInfo } from '../engine/protocol.ts';
 import { getHost } from '../host/index.ts';
 import { createAppState } from './app-state.ts';
+import { releaseRestyleSource } from './render-restyle.ts';
 import {
   restyleTarget,
   restyleTransaction,
@@ -69,6 +70,7 @@ async function restyleAudio(intent: RestyleIntent) {
   restylePhase.value = 'rendering';
   restyleError.value = '';
   let source: string | undefined;
+  let failure: unknown;
   try {
     await state.loaded;
     if (editorClosed) return;
@@ -96,12 +98,13 @@ async function restyleAudio(intent: RestyleIntent) {
     if (!placed.ok) throw new Error(placed.error.message);
     restylePhase.value = 'done';
   } catch (reason) {
+    failure = reason;
     restyleError.value = reason instanceof Error ? reason.message : String(reason);
     restylePhase.value = 'idle';
   } finally {
     activeTarget.value = undefined;
     // The host also retires a source on consumption or expiry.
-    if (source) await generator.discardSource(folder, source).catch(() => {});
+    if (source) await releaseRestyleSource(generator, folder, source, failure).catch(() => {});
   }
 }
 

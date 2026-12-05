@@ -13,6 +13,7 @@ import {
 import type { HostAi } from '../host/api.ts';
 import { createBrowserHost } from '../host/browser.ts';
 import { createAppState } from './app-state.ts';
+import { releaseRestyleSource } from './render-restyle.ts';
 
 function recordingEngine(kind: EngineConnection['kind']) {
   const commands: EngineCommand[] = [];
@@ -36,6 +37,7 @@ function recordingEngine(kind: EngineConnection['kind']) {
   return {
     connection,
     commands,
+    listenerCount: () => listeners.size,
     emit,
     ready: () =>
       emit({
@@ -434,5 +436,386 @@ describe('app-state', () => {
     await app.save();
     expect(await host.storage.loadProject(folder)).toMatchObject({ tempoBpm: 120 });
     app.dispose();
+  });
+});
+
+describe('selected region export', () => {
+  const destination = '/test/audio/src-reserved.wav';
+
+  async function sourceEditor(options: { audio?: boolean; plugin?: boolean } = {}) {
+    const host = createBrowserHost();
+    vi.spyOn(host.skills, 'list').mockResolvedValue([]);
+    const project = structuredClone(demoProject);
+    const track = project.tracks[0]!;
+    const phrase = track.regions[0]!;
+    phrase.start = PPQ;
+    phrase.length = PPQ * 4;
+    // Both an overlapping audio clip and a MIDI phrase occupy the selected track.
+    track.regions.push({
+      kind: 'audio',
+      id: 'r10',
+      name: 'Other audio',
+      start: PPQ,
+      length: 2 * PPQ,
+      mute: false,
+      source: { kind: 'manual' },
+      audio: { file: 'audio/other.wav', durationSec: 3 },
+      offsetSec: 0.5,
+      gainDb: -3,
+    });
+    if (options.plugin) {
+      track.instrument = {
+        id: 's1',
+        plugin: { format: 'VST3', uid: 'mock', name: 'Mock' },
+        bypass: false,
+        params: {},
+      };
+      track.lines.push({
+        target: { kind: 'param', slot: 's1', param: 'tone' },
+        points: [{ at: 0, value: 0.3 }],
+      });
+    }
+    await host.storage.saveProject('Saved folder', project);
+    const pathOf = vi
+      .spyOn(host.storage, 'pathOf')
+      .mockImplementation(async (folder, file) => '/test/' + folder + '/' + file);
+    const native = recordingEngine('native');
+    const app = createAppState({ ...host, engine: native.connection });
+    native.ready();
+    await app.loaded;
+    const region = options.audio ? 'r10' : phrase.id;
+    app.setSession({
+      selection: { ...app.session.value.selection, regions: [region], tracks: [track.id] },
+    });
+    const requests = vi.spyOn(native.connection, 'request').mockImplementation(async (command) => {
+      if (command.cmd === 'getState')
+        return { ev: 'state', re: command.id, slot: command.slot, state: 'bW9jaw==' };
+      if (command.cmd !== 'render') throw new Error('Unexpected command');
+      return {
+        ev: 'rendered',
+        re: command.id,
+        file: command.file,
+        seconds: 4,
+        peakDb: -10,
+        rmsDb: -20,
+      };
+    });
+    const send = native.connection.send;
+    native.connection.send = (cmd) => {
+      send(cmd);
+      if (cmd.cmd === 'render') {
+        // Deliver the synthetic native terminal event on the same bus as a real export.
+        void requests(cmd).then(native.emit, (error) =>
+          native.emit({
+            ev: 'error',
+            re: cmd.id,
+            message: String(error),
+          }),
+        );
+      }
+    };
+    return { app, region, native, requests, pathOf };
+  }
+
+  it('renders only selected MIDI with a fresh voice while the overlapping audio and live MIDI stay on the original track', async () => {
+    const { app, region, native, requests } = await sourceEditor();
+    try {
+      const project = app.store.project;
+      const history = app.store.history;
+      await app.renderRestyleSource(project, region, destination);
+      const [staged, restored] = native.plans().slice(-2);
+      const copy = staged!.tracks.at(-1)!;
+      expect(copy.id).not.toBe('t1');
+      expect(copy.notes.length).toBeGreaterThan(0);
+      expect(copy.audio).toEqual([]);
+      expect(requests).toHaveBeenCalledExactlyOnceWith({
+        cmd: 'render',
+        id: expect.any(Number),
+        start: PPQ,
+        length: PPQ * 4,
+        tracks: [copy.id],
+        file: destination,
+      });
+      expect(staged!.tracks.slice(0, -1)).toEqual(restored!.tracks);
+      expect(app.store.session.armedTrack).toBe('t1');
+      expect(app.store.project).toBe(project);
+      expect(app.store.history).toEqual(history);
+    } finally {
+      app.dispose();
+    }
+  });
+
+  it('starts a crossing note at the render boundary and omits a note that ended there', async () => {
+    const { app, region, native } = await sourceEditor();
+    try {
+      const edited = app.commit({
+        author: { kind: 'human' },
+        ops: [
+          {
+            op: 'replaceNotes',
+            region,
+            notes: [
+              {
+                pitch: 60,
+                start: 0,
+                startOffset: -40,
+                length: 100,
+                lengthOffset: -10,
+                velocity: 70,
+              },
+              { pitch: 67, start: 0, startOffset: -40, length: 40, velocity: 80 },
+              { pitch: 72, start: 10, length: 30, velocity: 90 },
+            ],
+          },
+        ],
+      });
+      expect(edited.ok).toBe(true);
+      await app.renderRestyleSource(app.store.project, region, destination);
+      const [staged, restored] = native.plans().slice(-2);
+      expect(staged!.tracks.at(-1)!.notes).toEqual([
+        { pitch: 60, start: PPQ, length: 50, velocity: 70 },
+        { pitch: 72, start: PPQ + 10, length: 30, velocity: 90 },
+      ]);
+      expect(restored!.tracks[0]!.notes).toHaveLength(3);
+      expect(restored!.tracks[0]!.notes[0]).toMatchObject({ start: PPQ - 40, length: 90 });
+    } finally {
+      app.dispose();
+    }
+  });
+
+  it('renders selected audio with its real saved folder, offset and gain, omitting neighboring MIDI and its instrument', async () => {
+    const { app, region, native, requests, pathOf } = await sourceEditor({
+      audio: true,
+      plugin: true,
+    });
+    try {
+      await app.renderRestyleSource(app.store.project, region, destination);
+      const copy = native.plans().at(-2)!.tracks.at(-1)!;
+      expect(copy.notes).toEqual([]);
+      expect(copy.controllers).toEqual([]);
+      expect(copy.instrument).toBeNull();
+      expect(copy.audio).toEqual([
+        {
+          file: '/test/Saved folder/audio/other.wav',
+          offsetSec: 0.5,
+          gainDb: -3,
+          start: PPQ,
+          length: 2 * PPQ,
+        },
+      ]);
+      expect(pathOf).toHaveBeenCalledWith('Saved folder', 'audio/other.wav');
+      expect(requests).toHaveBeenCalledTimes(1);
+    } finally {
+      app.dispose();
+    }
+  });
+
+  it('warms a fresh plugin from the selected track state and remaps its automation without changing history', async () => {
+    const { app, region, native } = await sourceEditor({ plugin: true });
+    try {
+      const snapshot = app.store.project;
+      const rendering = app.renderRestyleSource(snapshot, region, destination);
+      await vi.waitFor(() => expect(native.plans().at(-1)?.tracks.length).toBe(3));
+      const warm = native.plans().at(-1)!.tracks.at(-1)!;
+      expect(warm).toMatchObject({
+        mute: true,
+        notes: [],
+        audio: [],
+        lines: [],
+        instrument: { state: 'bW9jaw==' },
+      });
+      expect(warm.instrument!.slot).not.toBe('s1');
+      native.emit({ ev: 'pluginStatus', slot: warm.instrument!.slot, status: 'ready' });
+      await rendering;
+      const exported = native.plans().at(-2)!.tracks.at(-1)!;
+      expect(exported.lines.at(-1)!.target).toMatchObject({ slot: warm.instrument!.slot });
+      expect(snapshot.tracks[0]!.lines.at(-1)!.target).toMatchObject({ slot: 's1' });
+      expect(app.store.project).toBe(snapshot);
+      expect(app.store.history).toHaveLength(0);
+    } finally {
+      app.dispose();
+    }
+  });
+
+  it('restores the arrangement on plugin timeout and does not render a different sound', async () => {
+    const { app, region, native, requests } = await sourceEditor({ plugin: true });
+    try {
+      const pending = expect(
+        app.renderRestyleSource(app.store.project, region, destination),
+      ).rejects.toThrow('plugins did not become ready');
+      await vi.advanceTimersByTimeAsync(16_000);
+      await pending;
+      expect(native.plans().at(-1)!.tracks).toHaveLength(2);
+      expect(requests.mock.calls.map(([cmd]) => cmd.cmd)).toEqual(['getState']);
+    } finally {
+      app.dispose();
+    }
+  });
+
+  it('times out a stalled native render, restores its plan and ignores a late reply during retry', async () => {
+    const { app, region, native, requests } = await sourceEditor();
+    try {
+      const original = app.store.project;
+      let finishFirst!: () => void;
+      let finishRetry!: () => void;
+      const defer = (save: (finish: () => void) => void) => {
+        requests.mockImplementationOnce(
+          (cmd) =>
+            new Promise((resolve) => {
+              if (cmd.cmd !== 'render') throw new Error('Expected a source render');
+              save(() =>
+                resolve({
+                  ev: 'rendered',
+                  re: cmd.id,
+                  file: cmd.file,
+                  seconds: 4,
+                  peakDb: -5,
+                  rmsDb: -10,
+                }),
+              );
+            }),
+        );
+      };
+      defer((finish) => {
+        finishFirst = finish;
+      });
+      const failure = app
+        .renderRestyleSource(original, region, destination)
+        .catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(90_000);
+      const reason = await failure;
+      expect(reason).toBeInstanceOf(Error);
+      expect((reason as Error).message).toMatch(/timed out/);
+      // Simulate a slow parking acknowledgement arriving after the native writer finishes.
+      let parked!: () => void;
+      const discardSource = vi.fn(async (_project: string, _source: string, pending?: boolean) => {
+        if (pending)
+          await new Promise<void>((resolve) => {
+            parked = resolve;
+          });
+      });
+      const release = releaseRestyleSource(
+        { discardSource },
+        'Saved folder',
+        'audio/src-first.wav',
+        reason,
+      );
+      expect(discardSource.mock.calls).toEqual([['Saved folder', 'audio/src-first.wav', true]]);
+      expect(native.plans().at(-1)!.tracks).toHaveLength(2);
+      defer((finish) => {
+        finishRetry = finish;
+      });
+      const retry = app.renderRestyleSource(original, region, '/test/audio/src-retry.wav');
+      await vi.waitFor(() => expect(requests).toHaveBeenCalledTimes(2));
+      expect(requests.mock.calls[0]![0].id).not.toBe(requests.mock.calls[1]![0].id);
+      native.emit({
+        ev: 'rendered',
+        re: requests.mock.calls[1]![0].id,
+        file: destination,
+        seconds: 4,
+        peakDb: -5,
+        rmsDb: -10,
+      });
+      finishFirst();
+      await expect(app.renderRestyleSource(original, region, destination)).rejects.toThrow(
+        'already being rendered',
+      );
+      expect(discardSource).toHaveBeenCalledTimes(1);
+      parked();
+      await release;
+      await vi.waitFor(() =>
+        expect(discardSource.mock.calls).toEqual([
+          ['Saved folder', 'audio/src-first.wav', true],
+          ['Saved folder', 'audio/src-first.wav'],
+        ]),
+      );
+      finishRetry();
+      await retry;
+      expect(app.store.project).toBe(original);
+      expect(app.store.history).toHaveLength(0);
+    } finally {
+      app.dispose();
+    }
+  });
+
+  it('detaches a lost native reply after its grace without releasing the host cleanup watcher', async () => {
+    const { app, region, native, requests } = await sourceEditor();
+    try {
+      const baseline = native.listenerCount();
+      requests.mockImplementationOnce(() => new Promise(() => {}));
+      const failure = app
+        .renderRestyleSource(app.store.project, region, destination)
+        .catch((reason: unknown) => reason);
+      await vi.advanceTimersByTimeAsync(90_000);
+      const discardSource = vi.fn(async () => {});
+      await releaseRestyleSource(
+        { discardSource },
+        'Saved folder',
+        'audio/src-lost.wav',
+        await failure,
+      );
+      expect(native.listenerCount()).toBe(baseline + 1);
+      await vi.advanceTimersByTimeAsync(300_001);
+      expect(native.listenerCount()).toBe(baseline);
+      expect(discardSource.mock.calls).toEqual([['Saved folder', 'audio/src-lost.wav', true]]);
+    } finally {
+      app.dispose();
+    }
+  });
+
+  it('times out stalled plugin capture and never renders its late state', async () => {
+    const { app, region, native, requests } = await sourceEditor({ plugin: true });
+    try {
+      const original = app.store.project;
+      let finishCapture!: () => void;
+      requests.mockImplementationOnce(
+        (cmd) =>
+          new Promise((resolve) => {
+            if (cmd.cmd !== 'getState') throw new Error('Expected plugin state capture');
+            finishCapture = () =>
+              resolve({ ev: 'state', re: cmd.id, state: 'bW9jaw==', slot: cmd.slot });
+          }),
+      );
+      const failure = expect(
+        app.renderRestyleSource(original, region, destination),
+      ).rejects.toThrow('timed out');
+      await vi.advanceTimersByTimeAsync(90_000);
+      await failure;
+      const retry = app.renderRestyleSource(original, region, '/test/audio/src-retry.wav');
+      await vi.waitFor(() => expect(native.plans().at(-1)!.tracks).toHaveLength(3));
+      finishCapture();
+      const slot = native.plans().at(-1)!.tracks.at(-1)!.instrument!.slot;
+      native.emit({ ev: 'pluginStatus', slot, status: 'ready' });
+      await retry;
+      expect(requests.mock.calls.map(([cmd]) => cmd.cmd)).toEqual([
+        'getState',
+        'getState',
+        'render',
+      ]);
+      expect(app.store.project).toBe(original);
+      expect(app.store.history).toHaveLength(0);
+    } finally {
+      app.dispose();
+    }
+  });
+
+  it('rejects the browser fallback and a changed selection before issuing render', async () => {
+    const browser = createAppState(createBrowserHost(), () => recordingEngine('fake').connection);
+    try {
+      await expect(
+        browser.renderRestyleSource(browser.store.project, 'r1', destination),
+      ).rejects.toThrow('native Mac');
+    } finally {
+      browser.dispose();
+    }
+    const { app, requests } = await sourceEditor();
+    try {
+      await expect(app.renderRestyleSource(app.store.project, 'r10', destination)).rejects.toThrow(
+        'selected region changed',
+      );
+      expect(requests).not.toHaveBeenCalled();
+    } finally {
+      app.dispose();
+    }
   });
 });

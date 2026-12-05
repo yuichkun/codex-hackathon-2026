@@ -31,23 +31,40 @@ export interface HostVoice {
   token(): Promise<string>;
 }
 
-export interface GenerateRequest {
-  /** Project folder name, as in HostStorage. Audio is saved into its audio/ folder. */
-  project: string;
-  /** What to make, in words. */
-  prompt: string;
-  /** Length in seconds. The host clamps it to the service's supported range. */
-  durationSec: number;
-}
+/** A restyle uses the current project folder and a one-use source returned by prepareSource. */
+export type GenerateRequest =
+  | {
+      kind: 'cover';
+      project: string;
+      source: string;
+      prompt: string;
+      /** 0–1. A strength of 1 stays faithful to the source. Defaults to 1. */
+      strength?: number;
+      bpm?: number;
+    }
+  | {
+      kind: 'repaint';
+      project: string;
+      source: string;
+      prompt: string;
+      /** Seconds from the beginning of the rendered region. */
+      startSec: number;
+      endSec: number;
+    };
 
 export interface GenerateResult {
   /** The saved file, ready for an addAudioRegion op. */
   audio: AudioRef;
-  /** The service that generated the file, e.g. "fal-ai/ace-step". */
+  /** The service that generated the file, e.g. "fal-ai/ace-step-1.5/cover". */
   service: string;
 }
 
 export interface HostGenerate {
+  /** Reserve an absolute render destination and a one-use identifier for this editor.
+   * The source ends at the selected region's duration, before native effect tails. */
+  prepareSource(project: string, durationSec: number): Promise<{ source: string; file: string }>;
+  /** Release the render. Set pendingNative while the engine might still write its result. */
+  discardSource(project: string, source: string, pendingNative?: boolean): Promise<void>;
   /** Rejects with an Error whose message can be shown in the editor. */
   generate(request: GenerateRequest): Promise<GenerateResult>;
 }
@@ -160,7 +177,7 @@ export interface HostBridge {
 export const CHANNELS = {
   /** page → host, invoke(method): 'status' or 'token' for voice input. */
   voice: 'voice',
-  /** page → host, invoke(request): generate audio for the project. */
+  /** page → host: reserve or release a render destination, or restyle its audio. */
   generate: 'generate',
   /** page → host: list() or bytes(id); host → page: the catalogue has changed. */
   samples: 'samples',

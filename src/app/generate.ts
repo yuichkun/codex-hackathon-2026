@@ -1,39 +1,78 @@
-// Capture the requested loop before generation. Build the edit against the current
-// project's ID counters so a new track and its clip form a single history step.
-import type { Op, Transaction } from '../core/ops.ts';
-import type { AudioRef, Loop, Project, TrackId } from '../core/schema.ts';
-import { formatPosition, ticksToSeconds } from '../core/time.ts';
+// Capture the selected region and its loop overlap before rendering. Place the
+// returned full-length take beside the original as a single human edit.
+import type { Transaction } from '../core/ops.ts';
+import type { AudioRef, Project, RegionId, Ticks, TrackId } from '../core/schema.ts';
+import { ticksToSeconds } from '../core/time.ts';
 
-export function generationRange(project: Project) {
-  const { start, length } = project.loop;
-  const durationSec = ticksToSeconds(length, project.tempoBpm);
-  const at = (tick: number) =>
-    formatPosition(tick, project.meter)
-      .replace(/\.1\.0$/, '')
-      .replace(/\.0$/, '');
-  const label = `Bars ${at(start)}–${at(start + length)} · ${durationSec.toFixed(1)} s`;
-  return { start, length, durationSec, label };
+export type RestyleIntent =
+  | { kind: 'cover'; prompt: string; strength: number }
+  | { kind: 'repaint'; prompt: string };
+
+export type RestylePhase = 'idle' | 'rendering' | 'generating' | 'done';
+
+export interface RestyleTarget {
+  regionId: RegionId;
+  trackId: TrackId;
+  trackName: string;
+  start: Ticks;
+  length: Ticks;
+  durationSec: number;
+  tooLong: boolean;
+  bpm: number;
+  label: string;
+  repaint?: { startSec: number; endSec: number };
 }
 
-export function generatedAudioTransaction(
+export function restyleTarget(
   project: Project,
-  range: Pick<Loop, 'start' | 'length'>,
-  track: TrackId | undefined,
+  regionId: RegionId | undefined,
+): RestyleTarget | undefined {
+  if (!regionId) return;
+  for (const track of project.tracks) {
+    const region = track.regions.find((item) => item.id === regionId);
+    if (!region) continue;
+    const { start, length } = region;
+    const seconds = (ticks: Ticks) => ticksToSeconds(ticks, project.tempoBpm);
+    const overlapStart = Math.max(start, project.loop.start);
+    const overlapEnd = Math.min(start + length, project.loop.start + project.loop.length);
+    const durationSec = seconds(length);
+    return {
+      regionId,
+      trackId: track.id,
+      trackName: track.name,
+      start,
+      length,
+      durationSec,
+      tooLong: durationSec > 60,
+      bpm: Math.round(project.tempoBpm),
+      label: `${track.name} · ${region.name || region.id} · ${durationSec.toFixed(1)} s`,
+      repaint:
+        overlapStart < overlapEnd
+          ? { startSec: seconds(overlapStart - start), endSec: seconds(overlapEnd - start) }
+          : undefined,
+    };
+  }
+}
+
+export function restyleTransaction(
+  project: Project,
+  target: RestyleTarget,
   prompt: string,
   audio: AudioRef,
 ): Transaction {
-  const ops: Op[] = [];
-  if (track === undefined) {
-    track = `t${project.nextId.t ?? 1}`;
-    ops.push({ op: 'addTrack', name: 'Generated' });
-  }
-  ops.push({
-    op: 'addAudioRegion',
-    track,
-    start: range.start,
-    length: range.length,
-    name: [...prompt].slice(0, 24).join(''),
-    audio,
-  });
-  return { author: { kind: 'human' }, label: 'Generate loop audio', ops };
+  return {
+    author: { kind: 'human' },
+    label: 'Restyle region',
+    ops: [
+      { op: 'addTrack', name: `${target.trackName} · AI` },
+      {
+        op: 'addAudioRegion',
+        track: `t${project.nextId.t ?? 1}`,
+        start: target.start,
+        length: target.length,
+        name: [...prompt].slice(0, 24).join(''),
+        audio,
+      },
+    ],
+  };
 }
