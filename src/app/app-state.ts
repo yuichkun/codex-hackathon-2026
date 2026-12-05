@@ -10,7 +10,7 @@ import {
   PPQ,
   type ControlValue,
   type CurvePoint,
-  type Loop,
+  type Project,
   type Session,
 } from '../core/schema.ts';
 import { createStore } from '../core/store.ts';
@@ -113,8 +113,7 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
   let frame: number | undefined;
   let sendingPlan: Promise<void> | undefined;
   let version = 0;
-  // MIDI and position events follow the last plan sent, including during a live loop edit.
-  let playbackLoop: Loop | undefined;
+  let sentProject: Project | null = null;
   let disposed = false;
   let projectFolder: string | undefined;
   const pending: EngineCommand[] = [];
@@ -154,7 +153,7 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
     if (disposed || target !== engine || plan.version !== version || snapshot !== store.project)
       return;
     target.send({ cmd: 'setPlan', plan });
-    playbackLoop = plan.loop;
+    sentProject = snapshot;
     for (const command of pending.splice(0)) target.send(command);
   }
 
@@ -189,7 +188,7 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
   }
 
   function send(command: EngineCommand) {
-    if (playbackLoop) engine.send(command);
+    if (sentProject) engine.send(command);
     else pending.push(command);
   }
 
@@ -355,7 +354,7 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
     take = createRecording(
       track,
       playhead,
-      () => playbackLoop ?? store.project.loop,
+      () => sentProject?.loop ?? store.project.loop,
       recordGrid.value,
     );
     store.setSession({ recording: true, armedTrack: track });
@@ -471,7 +470,9 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
     const snapshot = store.project;
     const folder = projectFolder ?? snapshot.name;
     saving = saving
-      .then(async () => host.storage.saveProject(folder, await plugins.capture(snapshot)))
+      .then(async () =>
+        host.storage.saveProject(folder, await plugins.capture(snapshot, sentProject)),
+      )
       .catch(showError);
     return saving;
   }

@@ -54,7 +54,7 @@ export function attachSkills(
   const catalog = new Map<string, SkillDescription>();
   const regions = new Map<RegionId, SkillRegionStatus>();
   const inputs = new Map<RegionId, unknown[]>();
-  const unfinished = new WeakMap<NoteRegion, unknown[]>();
+  const renderedInputs = new WeakMap<NoteRegion['notes'], unknown[]>();
   // A failed run writes no derived notes, so its reason lives outside the store snapshots.
   const failures = new WeakMap<
     NoteRegion['source'],
@@ -76,7 +76,6 @@ export function attachSkills(
     dependencies: unknown[],
   ) {
     const id = region.id;
-    unfinished.set(region, dependencies);
     const saved = failures.get(region.source);
     if (saved) {
       failures.set(
@@ -96,6 +95,11 @@ export function attachSkills(
         derived: true,
       });
       if (!result.ok) throw new Error(result.error.message);
+      // History shares these immutable notes across snapshots that kept the same output.
+      const written = result.project.tracks
+        .find((track) => track.id === data.context.track.id)
+        ?.regions.find((item) => item.id === id);
+      if (written?.kind === 'notes') renderedInputs.set(written.notes, dependencies);
       if (inputs.get(id) !== dependencies) return;
       regions.set(id, { note: output.note });
     } catch (reason) {
@@ -105,7 +109,6 @@ export function attachSkills(
       failures.set(region.source, [...previous, { dependencies, reason: error }]);
       regions.set(id, { error });
     }
-    unfinished.delete(region);
     notify();
   }
 
@@ -163,7 +166,7 @@ export function attachSkills(
         if (
           error === undefined &&
           build?.description &&
-          (!restoring || sameInputs(unfinished.get(region), dependencies))
+          (!restoring || !sameInputs(renderedInputs.get(region.notes), dependencies))
         ) {
           void generate(project, region, source.skill, build.description, dependencies);
         }
