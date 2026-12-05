@@ -1,7 +1,7 @@
 // Check elapsed-time scheduling and mixer lines without using a browser or audio device.
 import { describe, expect, it } from 'vite-plus/test';
 import type { Plan, PlanLine } from '../protocol.ts';
-import { lineValue, positionAt, secondsPerTick, windows } from './timing.ts';
+import { lineValue, missedOnsetsFrom, positionAt, secondsPerTick, windows } from './timing.ts';
 
 const plan: Plan = {
   version: 1,
@@ -54,6 +54,14 @@ describe('transport windows', () => {
     expect(second[0]!.from).toBe(50);
     expect(second[0]!.to).toBe(third[0]!.from);
     expect(positionAt(musical, 0, afterManyLaps)).toBe(50);
+  });
+
+  it('catches up from the first missed tick, or chases all tails at a missed loop restart', () => {
+    expect(missedOnsetsFrom(plan, 0, 0.5, 1)).toBe(50);
+    expect(missedOnsetsFrom(plan, 0, 1.4, 1.5)).toBe(-Infinity);
+    expect(missedOnsetsFrom(plan, 0, 1.5, 1.51)).toBe(-Infinity);
+    expect(missedOnsetsFrom(plan, 0, 1.6, 2.4)).toBe(60);
+    expect(missedOnsetsFrom(plan, 0, 1.6, 20000)).toBe(-Infinity);
   });
 
   it('schedules an unlooped range once and ignores empty or reversed intervals', () => {

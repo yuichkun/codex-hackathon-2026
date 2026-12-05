@@ -3,10 +3,23 @@
 import { PPQ } from '../../core/schema.ts';
 import type { Plan, PlanAudio, PlanNote, PlanTrack } from '../protocol.ts';
 import type { AudioGraph } from './audio.ts';
-import { type Reservation, type Samples, scheduleTrack } from './render.ts';
-import { positionAt, secondsPerTick, windows } from './timing.ts';
+import { type Reservation, type Samples, type SourceIndices, scheduleTrack } from './render.ts';
+import { missedOnsetsFrom, positionAt, secondsPerTick, windows } from './timing.ts';
 
-type HeldSources = Map<PlanTrack, Set<PlanNote | PlanAudio>>;
+interface TrackMatch {
+  track: PlanTrack;
+  notes: (number | undefined)[];
+  audio: (number | undefined)[];
+  skip: SourceIndices;
+}
+
+interface ScheduleOptions {
+  chase?: boolean;
+  file?: string;
+  matches?: Map<string, TrackMatch>;
+  keepWindow?: boolean;
+  earliest?: number;
+}
 
 const LOOKAHEAD = 0.12;
 const empty: Plan = {
@@ -18,35 +31,28 @@ const empty: Plan = {
   tracks: [],
 };
 
-// A sender may rebuild the entire plan for a single edit. Mixer changes can be applied
-// directly to the existing bus, even when all its note and clip objects are new.
-function sameSources(old: PlanTrack | undefined, next: PlanTrack): boolean {
-  if (!old || old.notes.length !== next.notes.length || old.audio.length !== next.audio.length)
-    return false;
-  return (
-    (old.notes === next.notes ||
-      next.notes.every((note, i) => {
-        const prev = old.notes[i]!;
-        return (
-          note.start === prev.start &&
-          note.length === prev.length &&
-          note.pitch === prev.pitch &&
-          note.velocity === prev.velocity
-        );
-      })) &&
-    (old.audio === next.audio ||
-      next.audio.every((clip, i) => {
-        const prev = old.audio[i]!;
-        return (
-          clip.file === prev.file &&
-          clip.start === prev.start &&
-          clip.length === prev.length &&
-          clip.offsetSec === prev.offsetSec &&
-          clip.gainDb === prev.gainDb
-        );
-      }))
-  );
+// Match old indices to new ones by sound, including distinct occurrences of identical
+// notes or clips. Plans crossing the engine boundary may contain all new objects.
+function matchEvents<T>(
+  previous: T[],
+  next: T[],
+  key: (event: T) => string,
+): (number | undefined)[] {
+  if (previous === next) return previous.map((_, i) => i);
+  const indices = new Map<string, number[]>();
+  for (let i = next.length - 1; i >= 0; i--) {
+    const id = key(next[i]!);
+    const bucket = indices.get(id);
+    if (bucket) bucket.push(i);
+    else indices.set(id, [i]);
+  }
+  return previous.map((event) => indices.get(key(event))?.pop());
 }
+
+const noteKey = (note: PlanNote) =>
+  JSON.stringify([note.start, note.length, note.pitch, note.velocity]);
+const clipKey = (clip: PlanAudio) =>
+  JSON.stringify([clip.start, clip.length, clip.file, clip.offsetSec, clip.gainDb]);
 
 function loopEnd(plan: Plan): number {
   return plan.loop.enabled && plan.loop.length > 0 ? plan.loop.start + plan.loop.length : Infinity;
@@ -84,6 +90,15 @@ export class Transport {
       : this.anchorTick;
   }
 
+  private missedOnsets(now: number): number {
+    return missedOnsetsFrom(
+      this.plan,
+      this.anchorTick,
+      this.through - this.anchorTime,
+      now - this.anchorTime,
+    );
+  }
+
   get ticks(): number {
     return Math.floor(this.position(this.clock.currentTime));
   }
@@ -103,18 +118,9 @@ export class Transport {
     }
   }
 
-  private schedule(
-    start: number,
-    end: number,
-    chase: ReadonlySet<string>,
-    options: {
-      file?: string;
-      reserved?: ReadonlyMap<string, PlanTrack>;
-      held?: HeldSources;
-    } = {},
-  ) {
+  private schedule(start: number, end: number, options: ScheduleOptions = {}) {
     const { plan } = this;
-    const { file, reserved } = options;
+    const { file } = options;
     const step = secondsPerTick(plan);
     const cutAt = loopEnd(plan);
     let first = true;
@@ -127,11 +133,8 @@ export class Transport {
       const when = this.anchorTime + window.elapsed;
       for (const track of plan.tracks) {
         if (file !== undefined && !track.audio.some((clip) => clip.file === file)) continue;
-        if (reserved?.has(track.id)) {
-          this.graph.automate(track, window.from, window.to, when, step);
-          continue;
-        }
-        const catchUp = window.wrapped || (first && (file !== undefined || chase.has(track.id)));
+        const catchUp = window.wrapped || (first && (file !== undefined || options.chase === true));
+        const skip = first || options.keepWindow ? options.matches?.get(track.id)?.skip : undefined;
         const voices = scheduleTrack(
           this.graph,
           this.samples,
@@ -142,7 +145,12 @@ export class Transport {
           step,
           cutAt,
           catchUp,
-          { file, held: first ? options.held?.get(track) : undefined },
+          {
+            file,
+            pending: file === undefined ? this.loading : undefined,
+            skip,
+            earliest: first ? options.earliest : undefined,
+          },
         );
         for (const voice of voices) this.voices.add(voice);
       }
@@ -160,8 +168,11 @@ export class Transport {
       void this.samples
         .load(file)
         .then(() => {
-          if (this.playing)
-            this.schedule(this.clock.currentTime, this.through, new Set(), { file });
+          if (!this.playing) return;
+          const now = this.clock.currentTime;
+          // Fill the missed window first, keeping pending files out until their own callback.
+          if (now >= this.through) this.fill(now);
+          this.schedule(now, this.through, { file });
         })
         .catch((error: unknown) => {
           if (
@@ -185,10 +196,6 @@ export class Transport {
     }
     const now = this.clock.currentTime;
     const tick = this.position(now);
-    const previous = new Map(this.plan.tracks.map((track) => [track.id, track]));
-    const unchanged = new Map(
-      next.tracks.filter((t) => sameSources(previous.get(t.id), t)).map((t) => [t.id, t]),
-    );
     const sameClock =
       this.plan.tempoBpm === next.tempoBpm &&
       this.plan.ppq === next.ppq &&
@@ -198,22 +205,46 @@ export class Transport {
     const reservedThrough = this.through;
     const retainWindow = this.playing && sameClock && reservedThrough > now;
     const nextTick = this.playing ? positionAt(next, tick, 0) : tick;
-    const held: HeldSources = new Map();
-    this.cancel(now, ({ voice, lane, index }) => {
-      const track = unchanged.get(voice.trackId);
-      if (!track) return false;
+    const processedThrough = this.playing && now >= reservedThrough ? this.missedOnsets(now) : tick;
+    const matches = new Map<string, TrackMatch>();
+    const previous = new Map(this.plan.tracks.map((track) => [track.id, track]));
+    for (const track of next.tracks) {
+      const old = previous.get(track.id);
+      if (!this.playing || !old || tick !== nextTick) continue;
+      const match: TrackMatch = {
+        track,
+        notes: matchEvents(old.notes, track.notes, noteKey),
+        audio: matchEvents(old.audio, track.audio, clipKey),
+        skip: { notes: new Set(), audio: new Set() },
+      };
+      for (const lane of ['notes', 'audio'] as const) {
+        for (const index of match[lane]) {
+          // Past onsets have already been processed, even if a short sample played
+          // to its natural end and its Voice has disappeared. A seek or wrap can chase it again.
+          if (
+            index !== undefined &&
+            (retainWindow || track[lane][index]!.start < processedThrough)
+          ) {
+            match.skip[lane].add(index);
+          }
+        }
+      }
+      matches.set(track.id, match);
+    }
+    this.cancel(now, (reservation) => {
+      const { voice, lane } = reservation;
+      const match = matches.get(voice.trackId);
+      const index = match?.[lane][reservation.index];
+      if (!match || index === undefined) return false;
+      reservation.index = index;
       if (retainWindow) return true;
 
-      // A changed clock invalidates future reservations. Keep each sounding source
-      // on the same score event and move its release to the new audio-clock deadline.
-      if (nextTick !== tick || voice.startTime > now || voice.endTime <= now) return false;
-      const event = track[lane][index]!;
+      if (voice.startTime > now || voice.endTime <= now) return false;
+      const event = match.track[lane][index]!;
       const endTick = Math.min(event.start + event.length, loopEnd(next));
       if (tick < event.start || tick >= endTick) return false;
       if (!sameClock) voice.setEnd(now + (endTick - tick) * secondsPerTick(next));
-      const sources = held.get(track) ?? new Set<PlanNote | PlanAudio>();
-      sources.add(event);
-      held.set(track, sources);
+      match.skip[lane].add(index);
       return true;
     });
     this.plan = next;
@@ -224,26 +255,24 @@ export class Transport {
     this.preload();
     if (!this.playing) return;
     if (retainWindow) {
-      const changed = new Set(next.tracks.filter((t) => !unchanged.has(t.id)).map((t) => t.id));
-      this.schedule(now, reservedThrough, changed, { reserved: unchanged });
+      this.schedule(now, reservedThrough, { chase: true, matches, keepWindow: true });
       this.fill(now);
     } else {
-      this.fill(now, new Set(next.tracks.map((t) => t.id)), held);
+      this.fill(now, { chase: true, matches });
     }
   }
 
-  fill(now = this.clock.currentTime, chase: ReadonlySet<string> = new Set(), held?: HeldSources) {
+  fill(now = this.clock.currentTime, options: ScheduleOptions = {}) {
     if (!this.playing) return;
     for (const reservation of this.voices)
       if (reservation.voice.ended) this.voices.delete(reservation);
     if (now > this.through) {
-      // The tab missed its entire lookahead. Restart at the live playhead instead of
-      // queuing a burst of past beats on the audio thread.
-      this.cancel(now);
-      chase = new Set(this.plan.tracks.map((t) => t.id));
+      // Catch up only on onsets the scheduler missed. Voices from the previous window
+      // already played, and may still be ringing. A missed loop restart chases all tails.
+      options = { chase: true, earliest: this.missedOnsets(now) };
     }
     const end = now + LOOKAHEAD;
-    this.schedule(Math.max(now, this.through), end, chase, { held });
+    this.schedule(Math.max(now, this.through), end, options);
     this.through = end;
   }
 
@@ -266,7 +295,7 @@ export class Transport {
     this.cancel(now);
     this.anchor(this.playing ? positionAt(this.plan, tick, 0) : tick, now);
     this.graph.sync(this.plan.tracks, this.anchorTick, now);
-    if (this.playing) this.fill(now, new Set(this.plan.tracks.map((t) => t.id)));
+    if (this.playing) this.fill(now, { chase: true });
   }
 
   dispose() {

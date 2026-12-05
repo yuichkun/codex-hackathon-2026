@@ -27,6 +27,24 @@ export function positionAt(plan: Plan, anchorTick: number, elapsedSec: number): 
   return wrap(clockTick(plan, anchorTick, elapsedSec), plan.loop);
 }
 
+/** Earliest onset to chase after a scheduling gap. A missed wrap restarts all overlapping events. */
+export function missedOnsetsFrom(
+  plan: Plan,
+  anchorTick: number,
+  elapsedStartSec: number,
+  elapsedEndSec: number,
+): number {
+  const start = clockTick(plan, anchorTick, elapsedStartSec);
+  const end = clockTick(plan, anchorTick, elapsedEndSec);
+  const loop = plan.loop;
+  const loopEnd = loop.start + loop.length;
+  if (loop.enabled && loop.length > 0 && end >= loopEnd) {
+    const lastWrap = loopEnd + Math.floor((end - loopEnd) / loop.length) * loop.length;
+    if (start <= lastWrap) return -Infinity;
+  }
+  return wrap(start, loop);
+}
+
 export interface ScheduleWindow {
   /** Score ticks in [from, to). The loop end is excluded. */
   from: number;

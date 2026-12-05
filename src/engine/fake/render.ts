@@ -1,13 +1,6 @@
 // Load each sample once and schedule score events on a shared Web Audio graph.
 // Live windows and offline renders differ only in their time range and clock.
-import type {
-  EngineCommand,
-  EngineEvent,
-  Plan,
-  PlanAudio,
-  PlanNote,
-  PlanTrack,
-} from '../protocol.ts';
+import type { EngineCommand, EngineEvent, Plan, PlanTrack } from '../protocol.ts';
 import { AudioGraph, type Voice } from './audio.ts';
 import { secondsPerTick } from './timing.ts';
 
@@ -60,13 +53,14 @@ function firstOnset(notes: PlanTrack['notes'], from: number): number {
   return low;
 }
 
-// The event's position in an unchanged track identifies its live voice even when the
-// sender has rebuilt every object in the next plan.
+// The transport remaps a reservation's index when a plan edit moves its event.
 export interface Reservation {
   voice: Voice;
   lane: 'notes' | 'audio';
   index: number;
 }
+
+export type SourceIndices = Record<Reservation['lane'], Set<number>>;
 
 /** New onsets belong to [from, to); their tails may extend to cutAt (a loop or render end). */
 export function scheduleTrack(
@@ -79,17 +73,23 @@ export function scheduleTrack(
   step: number,
   cutAt: number,
   chase: boolean,
-  options: { file?: string; held?: ReadonlySet<PlanNote | PlanAudio> } = {},
+  options: {
+    file?: string;
+    pending?: ReadonlySet<string>;
+    skip?: SourceIndices;
+    earliest?: number;
+  } = {},
 ): Reservation[] {
   const voices: Reservation[] = [];
   graph.automate(track, from, to, when, step);
   const timeAt = (tick: number) => when + (tick - from) * step;
 
   const notes = options.file === undefined ? track.notes : [];
-  for (let i = chase ? 0 : firstOnset(notes, from); i < notes.length; i++) {
+  const earliest = chase ? (options.earliest ?? -Infinity) : from;
+  for (let i = firstOnset(notes, earliest); i < notes.length; i++) {
     const note = notes[i]!;
     if (note.start >= to) break;
-    if (options.held?.has(note)) continue;
+    if (options.skip?.notes.has(i)) continue;
     const start = Math.max(from, note.start);
     const end = Math.min(note.start + note.length, cutAt);
     if (end > start) {
@@ -100,8 +100,8 @@ export function scheduleTrack(
 
   for (const [index, clip] of track.audio.entries()) {
     if (options.file !== undefined && clip.file !== options.file) continue;
-    if (options.held?.has(clip)) continue;
-    if (clip.start >= to || (!chase && clip.start < from)) continue;
+    if (options.pending?.has(clip.file) || options.skip?.audio.has(index)) continue;
+    if (clip.start >= to || clip.start < earliest) continue;
     const start = Math.max(from, clip.start);
     const end = Math.min(clip.start + clip.length, cutAt);
     if (end <= start) continue;
