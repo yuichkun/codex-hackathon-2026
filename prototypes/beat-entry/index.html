@@ -37,13 +37,106 @@
       .lane button.region:focus-visible::before { background: #d2d2ce; }
       dialog { width: min(1000px, calc(100% - 28px)); max-width: none; padding: 0; color: var(--ink); box-shadow: 0 14px 56px #0002; }
       dialog::backdrop { background: rgb(28 28 27 / 20%); }
-      .editor-bar { display: flex; justify-content: flex-end; align-items: center; min-height: 44px; background: white; border-bottom: 1px solid var(--line); }
+      .editor-bar { display: flex; justify-content: space-between; align-items: center; min-height: 44px; background: white; border-bottom: 1px solid var(--line); }
       .close { width: 46px; height: 44px; position: relative; }
       .close::before, .close::after { content: ""; position: absolute; top: 50%; left: 50%; width: 14px; height: 1px; background: currentColor; transform: translate(-50%, -50%) rotate(45deg); }
       .close::after { transform: translate(-50%, -50%) rotate(-45deg); }
       .editor-panes { display: grid; grid-template-columns: 2fr 1fr; height: clamp(180px, 45vh, 410px); }
       .image-pane { background: radial-gradient(circle, #dededb 0.9px, transparent 1px) 8px 8px / 16px 16px, white; }
       .direction-pane { background: #f3f3f1; border-left: 1px solid var(--line); }
+      .voice-palette [data-voice="kick"], .image-pane [data-voice="kick"] { --voice-color: #e96c58; }
+      .voice-palette [data-voice="snare"], .image-pane [data-voice="snare"] { --voice-color: #5286dd; }
+      .voice-palette [data-voice="hat"], .image-pane [data-voice="hat"] { --voice-color: #e8b540; }
+
+      .voice-palette { display: flex; align-items: center; padding: 2px 8px; }
+      .voice-palette button {
+        position: relative;
+        display: grid;
+        place-items: center;
+        flex: 0 0 auto;
+        width: 40px;
+        height: 44px;
+      }
+      .voice-palette button::before {
+        content: "";
+        width: 19px;
+        height: 19px;
+        border-radius: 50%;
+        background: var(--voice-color);
+      }
+      .voice-palette button[aria-pressed="true"]::before {
+        box-shadow: 0 0 0 3px white, 0 0 0 4px var(--ink);
+      }
+
+      .image-pane { position: relative; overflow: hidden; }
+      .image-pane.brush-enabled { cursor: none; touch-action: none; user-select: none; }
+      .image-pane:focus-visible { outline: 2px solid var(--ink); outline-offset: -3px; }
+      .image-pane .marks { position: absolute; inset: 0; pointer-events: none; }
+      .brush-mark, .brush-ghost {
+        position: absolute;
+        width: 12px;
+        height: 12px;
+        transform: translate(-50%, -50%);
+        border-radius: 50%;
+        background: var(--voice-color);
+        pointer-events: none;
+      }
+      .brush-ghost { opacity: 0.47; }
+      .brush-ghost[hidden] { display: none; }
+
+      .direction-pane {
+        display: grid;
+        min-width: 0;
+        min-height: 0;
+        place-items: center;
+        padding: clamp(6px, 2vw, 24px);
+        box-sizing: border-box;
+      }
+      .direction-pad {
+        position: relative;
+        box-sizing: border-box;
+        width: min(100%, 18rem);
+        aspect-ratio: 1;
+        max-height: 100%;
+        border: 1px solid #ccc;
+        border-radius: 7px;
+        background: #fafafa;
+        cursor: crosshair;
+        touch-action: none;
+        user-select: none;
+      }
+      .direction-pad:focus-visible {
+        outline: 2px solid #626262;
+        outline-offset: 2px;
+      }
+      .direction-area {
+        position: absolute;
+        inset: 10px;
+        pointer-events: none;
+        background:
+          linear-gradient(#dedede, #dedede) center / 1px 100% no-repeat,
+          linear-gradient(#dedede, #dedede) center / 100% 1px no-repeat;
+      }
+      .direction-guide {
+        display: block;
+        width: 100%;
+        height: 100%;
+        stroke: #999;
+        stroke-width: 1;
+      }
+      .direction-puck {
+        position: absolute;
+        top: var(--puck-y, 50%);
+        left: var(--puck-x, 50%);
+        width: 14px;
+        height: 14px;
+        border: 2px solid #fff;
+        border-radius: 50%;
+        background: #424242;
+        box-sizing: border-box;
+        box-shadow: 0 0 0 1px #858585;
+        transform: translate(-50%, -50%);
+      }
     </style>
   </head>
   <body>
@@ -53,19 +146,298 @@
         <div class="lane" role="group" aria-label="リージョン"></div>
       </section>
       <dialog aria-label="リズム生成">
-        <div class="editor-bar"><button class="close" type="button" aria-label="タイムラインに戻る"></button></div>
+        <div class="editor-bar">
+          <div class="voice-palette" role="group" aria-label="ドラムの音色">
+            <button type="button" data-voice="kick" aria-label="キック" aria-pressed="false"></button>
+            <button type="button" data-voice="snare" aria-label="スネア" aria-pressed="false"></button>
+            <button type="button" data-voice="hat" aria-label="ハイハット" aria-pressed="false"></button>
+          </div>
+          <button class="close" type="button" aria-label="タイムラインに戻る"></button>
+        </div>
         <div class="editor-panes">
-          <section class="image-pane" aria-label="リズムのイメージ"></section>
-          <section class="direction-pane" aria-label="方向性"></section>
+          <section class="image-pane" tabindex="0" aria-label="リズムのイメージ" aria-description="上で音色を選び、クリックまたはドラッグで丸を配置。キーボードでは矢印で移動し、スペースまたはEnterで配置。">
+            <div class="marks" aria-hidden="true"></div>
+            <div class="brush-ghost" aria-hidden="true" hidden></div>
+          </section>
+          <section class="direction-pane" aria-label="方向パッド">
+            <div class="direction-pad" role="group" tabindex="0"
+                 aria-label="左右で密度、上下でテンションを調整"
+                 aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown">
+              <div class="direction-area" aria-hidden="true">
+                <svg class="direction-guide" viewBox="0 0 100 100" preserveAspectRatio="none">
+                  <line x1="50" y1="50" x2="50" y2="50" vector-effect="non-scaling-stroke" />
+                </svg>
+                <span class="direction-puck"></span>
+              </div>
+            </div>
+          </section>
         </div>
       </dialog>
     </main>
     <script>
+      function setupBrush(palette, surface) {
+        const marks = surface.querySelector('.marks');
+        const ghost = surface.querySelector('.brush-ghost');
+        const buttons = [...palette.querySelectorAll('button[data-voice]')];
+        const spacing = 16; // Distance in CSS pixels between the centers of two marks.
+        let region = null;
+        let voice = null;
+        let stroke = null;
+        let cursor = { x: 0.5, y: 0.5 };
+
+        function position(element, point) {
+          element.style.left = (point.x * 100) + '%';
+          element.style.top = (point.y * 100) + '%';
+        }
+
+        function drawMark(mark) {
+          const dot = document.createElement('i');
+          dot.className = 'brush-mark';
+          dot.dataset.voice = mark.voice;
+          position(dot, mark);
+          marks.append(dot);
+        }
+
+        function stamp(point) {
+          const mark = { voice, x: point.x, y: point.y };
+          region.marks.push(mark);
+          drawMark(mark);
+        }
+
+        function showCursor(point) {
+          cursor = point;
+          ghost.dataset.voice = voice;
+          position(ghost, point);
+          ghost.hidden = false;
+        }
+
+        function stopStroke() {
+          if (stroke === null) return;
+          const id = stroke.id;
+          stroke = null;
+          if (surface.hasPointerCapture(id)) surface.releasePointerCapture(id);
+        }
+
+        ghost.hidden = true;
+        marks.setAttribute('aria-hidden', 'true');
+        ghost.setAttribute('aria-hidden', 'true');
+        for (const button of buttons) {
+          button.setAttribute('aria-pressed', 'false');
+          button.addEventListener('click', () => {
+            stopStroke();
+            voice = button.dataset.voice;
+            surface.classList.add('brush-enabled');
+            ghost.hidden = true;
+            for (const swatch of buttons) swatch.setAttribute('aria-pressed', String(swatch === button));
+          });
+        }
+
+        function pointerPoint(event, bounds) {
+          const x = (event.clientX - bounds.left) / bounds.width;
+          const y = (event.clientY - bounds.top) / bounds.height;
+          if (x < 0 || x > 1 || y < 0 || y > 1) return null;
+          return { x, y };
+        }
+
+        // Interpolate sparse pointer events so slow and fast strokes have the same spacing.
+        function followPointer(event) {
+          if (!region || !voice || !event.isPrimary || (stroke && event.pointerId !== stroke.id)) return;
+          const bounds = surface.getBoundingClientRect();
+          const point = pointerPoint(event, bounds);
+          if (!point) {
+            ghost.hidden = true;
+            if (stroke) stroke.last = null;
+            return;
+          }
+          showCursor(point);
+          if (!stroke) return;
+          if (!stroke.last) {
+            stamp(point);
+            stroke.last = point;
+            return;
+          }
+          const previous = stroke.last;
+          const dx = point.x - previous.x;
+          const dy = point.y - previous.y;
+          const distance = Math.hypot(dx * bounds.width, dy * bounds.height);
+          for (let step = spacing; step <= distance; step += spacing) {
+            const next = { x: previous.x + dx * step / distance, y: previous.y + dy * step / distance };
+            stamp(next);
+            stroke.last = next;
+          }
+        }
+
+        surface.addEventListener('pointerdown', event => {
+          if (!region || !voice || stroke || !event.isPrimary || event.button !== 0) return;
+          stroke = { id: event.pointerId, last: null };
+          surface.setPointerCapture(event.pointerId);
+          followPointer(event);
+        });
+        surface.addEventListener('pointermove', followPointer);
+        surface.addEventListener('pointerenter', followPointer);
+        surface.addEventListener('pointerleave', () => { ghost.hidden = true; });
+        surface.addEventListener('pointerup', event => {
+          if (!stroke || event.pointerId !== stroke.id) return;
+          followPointer(event);
+          stopStroke();
+          if (event.pointerType !== 'mouse') ghost.hidden = true;
+        });
+        function cancelPointer(event) {
+          if (stroke && event.pointerId === stroke.id) {
+            stopStroke();
+            ghost.hidden = true;
+          }
+        }
+        surface.addEventListener('pointercancel', cancelPointer);
+        surface.addEventListener('lostpointercapture', cancelPointer);
+        window.addEventListener('blur', () => { stopStroke(); ghost.hidden = true; });
+
+        surface.addEventListener('focus', () => {
+          if (voice && region && surface.matches(':focus-visible')) showCursor(cursor);
+        });
+        surface.addEventListener('blur', () => { ghost.hidden = true; });
+        surface.addEventListener('keydown', event => {
+          if (!region || !voice || stroke || event.target !== surface) return;
+          const bounds = surface.getBoundingClientRect();
+          const next = { ...cursor };
+          switch (event.key) {
+            case 'ArrowLeft': next.x -= spacing / bounds.width; break;
+            case 'ArrowRight': next.x += spacing / bounds.width; break;
+            case 'ArrowUp': next.y -= spacing / bounds.height; break;
+            case 'ArrowDown': next.y += spacing / bounds.height; break;
+            case 'Enter':
+            case ' ':
+              if (!event.repeat) stamp(cursor);
+              break;
+            default: return;
+          }
+          event.preventDefault();
+          next.x = Math.max(0, Math.min(1, next.x));
+          next.y = Math.max(0, Math.min(1, next.y));
+          showCursor(next);
+        });
+
+        return {
+          open(nextRegion) {
+            stopStroke();
+            region = nextRegion;
+            cursor = { x: 0.5, y: 0.5 };
+            ghost.hidden = true;
+            marks.replaceChildren();
+            region.marks.forEach(drawMark);
+          },
+          close() {
+            stopStroke();
+            region = null;
+            ghost.hidden = true;
+          }
+        };
+      }
+
+      function setupDirectionPad(pane) {
+        const pad = pane.querySelector(".direction-pad");
+        const area = pane.querySelector(".direction-area");
+        const guide = pane.querySelector(".direction-guide line");
+        let region = null;
+        let pointer = null;
+
+        function draw() {
+          const { density, tension } = region.direction;
+          const x = density * 100;
+          const y = (1 - tension) * 100;
+          area.style.setProperty("--puck-x", x + "%");
+          area.style.setProperty("--puck-y", y + "%");
+          guide.setAttribute("x2", x);
+          guide.setAttribute("y2", y);
+          pad.setAttribute("aria-label",
+            `密度 ${Math.round(x)}%、テンション ${Math.round(tension * 100)}%。左右で密度、上下でテンションを調整`);
+        }
+
+        function update(density, tension) {
+          region.direction.density = Math.max(0, Math.min(1, density));
+          region.direction.tension = Math.max(0, Math.min(1, tension));
+          draw();
+        }
+
+        function updateFromPointer(event) {
+          const bounds = area.getBoundingClientRect();
+          if (bounds.width && bounds.height) {
+            update((event.clientX - bounds.left) / bounds.width,
+                   (bounds.bottom - event.clientY) / bounds.height);
+          }
+        }
+
+        function release() {
+          const id = pointer;
+          pointer = null;
+          if (id !== null && pad.hasPointerCapture(id)) pad.releasePointerCapture(id);
+        }
+
+        pad.addEventListener("pointerdown", event => {
+          if (!region || pointer !== null || event.button !== 0) return;
+          pointer = event.pointerId;
+          pad.setPointerCapture(pointer);
+          pad.focus({ preventScroll: true });
+          updateFromPointer(event);
+        });
+
+        pad.addEventListener("pointermove", event => {
+          if (pointer === event.pointerId) updateFromPointer(event);
+        });
+
+        pad.addEventListener("pointerup", event => {
+          if (pointer !== event.pointerId) return;
+          updateFromPointer(event);
+          release();
+        });
+
+        for (const type of ["pointercancel", "lostpointercapture"]) {
+          pad.addEventListener(type, event => {
+            if (pointer === event.pointerId) release();
+          });
+        }
+
+        pad.addEventListener("keydown", event => {
+          if (!region) return;
+          let { density, tension } = region.direction;
+          switch (event.key) {
+            case "ArrowLeft": density -= 0.05; break;
+            case "ArrowRight": density += 0.05; break;
+            case "ArrowDown": tension -= 0.05; break;
+            case "ArrowUp": tension += 0.05; break;
+            default: return;
+          }
+          event.preventDefault();
+          update(density, tension);
+        });
+
+        function close() {
+          release();
+          region = null;
+          pad.tabIndex = -1;
+          pad.setAttribute("aria-disabled", "true");
+        }
+        close();
+
+        return {
+          open(nextRegion) {
+            release();
+            region = nextRegion;
+            pad.tabIndex = 0;
+            pad.removeAttribute("aria-disabled");
+            draw();
+          },
+          close,
+        };
+      }
+
       const ruler = document.querySelector('.ruler');
       const lane = document.querySelector('.lane');
       const editor = document.querySelector('dialog');
       const closeButton = editor.querySelector('.close');
-      const regions = new Set();
+      const regions = new Map();
+      const brush = setupBrush(editor.querySelector('.voice-palette'), editor.querySelector('.image-pane'));
+      const directionPad = setupDirectionPad(editor.querySelector('.direction-pane'));
       let activeSlot;
 
       function renderSlot(button, slot) {
@@ -84,16 +456,26 @@
         button.addEventListener('click', () => {
           if (regions.has(slot)) {
             activeSlot = button;
+            const region = regions.get(slot);
             editor.showModal();
+            brush.open(region);
+            directionPad.open(region);
           } else {
-            regions.add(slot);
+            regions.set(slot, {
+              marks: [],
+              direction: { density: 0.5, tension: 0.5 }
+            });
             renderSlot(button, slot);
           }
         });
         lane.append(button);
       }
       closeButton.addEventListener('click', () => editor.close());
-      editor.addEventListener('close', () => activeSlot?.focus());
+      editor.addEventListener('close', () => {
+        brush.close();
+        directionPad.close();
+        activeSlot?.focus();
+      });
     </script>
   </body>
 </html>
