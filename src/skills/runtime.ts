@@ -2,7 +2,7 @@
 // Browser-host examples use the same input and output rules in the page.
 import type { BuiltSkill } from '../host/api.ts';
 import type { SkillInputData } from './input.ts';
-import type { SkillOutput } from './kit.ts';
+import type { Skill, SkillOutput } from './kit.ts';
 import {
   describeSkill,
   readSkill,
@@ -23,18 +23,33 @@ export interface SkillRuntime {
 interface LoadedSkill {
   describe(): Promise<SkillDescription>;
   run(data: SkillInputData): Promise<SkillOutput>;
-  dispose?(): void;
+  dispose(): void;
 }
 
 function pageSkill(built: BuiltSkill): LoadedSkill {
+  const lifetime = new AbortController();
   const skill = Promise.resolve().then(async () => {
+    lifetime.signal.throwIfAborted();
     if (!built.load) throw new Error(built.error ?? 'Missing skill module.');
     return readSkill(await built.load());
   });
-  const description = skill.then(describeSkill);
+  const disposed = new Promise<never>((_, reject) => {
+    lifetime.signal.onabort = () => reject(lifetime.signal.reason);
+  });
+  const ready = Promise.race([skill, disposed]);
+
+  function withSkill<T>(use: (loaded: Skill) => T) {
+    return ready.then((loaded) => {
+      // Disposal can also happen after loading, before this operation gets its turn.
+      lifetime.signal.throwIfAborted();
+      return use(loaded);
+    });
+  }
+
   return {
-    describe: () => description,
-    run: async (data) => runSkill(await skill, structuredClone(data)),
+    describe: () => withSkill(describeSkill),
+    run: (data) => withSkill((loaded) => runSkill(loaded, structuredClone(data))),
+    dispose: () => lifetime.abort(new Error('The skill build was replaced or removed.')),
   };
 }
 
@@ -142,7 +157,7 @@ export function createSkillRuntime(): SkillRuntime {
 
   return {
     async setSkill(built) {
-      skills.get(built.name)?.dispose?.();
+      skills.get(built.name)?.dispose();
       skills.delete(built.name);
       if (built.code === undefined && !built.load && !built.error) return;
       const skill = built.code !== undefined ? workerSkill(built.code) : pageSkill(built);

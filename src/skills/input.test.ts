@@ -124,6 +124,58 @@ describe('skill input', () => {
     expect(data.material[0]![0]).not.toHaveProperty('id');
   });
 
+  it('includes only audible tracks and regions in surroundings and always keeps explicit material', () => {
+    const { project, region, source } = fixture();
+    const keys = project.tracks[0]!;
+    const pulse = project.tracks[1]!;
+    const phrase = keys.regions[0]!;
+    source.material = [phrase.id];
+    const nearby = () => buildSkillInput(project, region.id, controls).context.surroundings;
+
+    pulse.solo = true;
+    expect(nearby()).toEqual([]);
+    keys.solo = true;
+    expect(nearby()[0]?.notes).toHaveLength(12);
+    keys.mute = true;
+    expect(nearby()).toEqual([]);
+    keys.mute = false;
+    phrase.mute = true;
+    const data = buildSkillInput(project, region.id, controls);
+    expect(data.context.surroundings).toEqual([]);
+    expect(data.material[0]).toHaveLength(12);
+  });
+
+  it('uses sounding intervals for overlap and preserves written times and offsets', () => {
+    const { project, region } = fixture();
+    region.start = PPQ;
+    region.length = 60;
+    const keys = project.tracks[0]!;
+    const phrase = keys.regions[0]!;
+    if (phrase.kind !== 'notes') throw new Error('Expected a note region');
+    const note = { ...phrase.notes[0]!, lengthOffset: 0 };
+    phrase.notes = [
+      { ...note, startOffset: 30 },
+      { ...note, id: 'n2', lengthOffset: 1 },
+      { ...note, id: 'n3' }, // Ends exactly at the start of the target.
+      { ...note, id: 'n4', start: PPQ - 2, length: 10, lengthOffset: -8 },
+    ];
+    keys.regions.push({
+      ...phrase,
+      id: 'r3',
+      start: region.start + region.length,
+      notes: [
+        { ...note, id: 'n5', startOffset: -1 },
+        { ...note, id: 'n6' }, // Starts exactly at the end of the target.
+      ],
+    });
+    const { surroundings } = buildSkillInput(project, region.id, controls).context;
+    expect(surroundings[0]!.notes).toMatchObject([
+      { start: -PPQ, length: PPQ, startOffset: 30, lengthOffset: 0 },
+      { start: -PPQ, length: PPQ, startOffset: 0, lengthOffset: 1 },
+      { start: 60, length: PPQ, startOffset: -1, lengthOffset: 0 },
+    ]);
+  });
+
   it('starts an independent deterministic sequence for every run, including seed zero', () => {
     const { project } = fixture();
     const data = buildSkillInput(project, 'r2', controls);

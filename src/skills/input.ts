@@ -111,16 +111,24 @@ export function buildSkillInput(
   }
 
   const surroundings: SkillContext['surroundings'] = [];
+  const hasSolo = project.tracks.some((candidate) => candidate.solo);
+  const targetEnd = item.start + item.length;
   for (const other of project.tracks) {
-    if (other.id === track.id) continue;
+    if (other.id === track.id || other.mute || (hasSolo && !other.solo)) continue;
     const notes: SkillNote[] = [];
     for (const neighbor of other.regions) {
-      if (neighbor.kind !== 'notes') continue;
-      const offset = neighbor.start - item.start;
-      if (offset >= item.length || offset + neighbor.length <= 0) continue;
+      if (neighbor.kind !== 'notes' || neighbor.mute) continue;
+      const regionEnd = neighbor.start + neighbor.length;
+      if (regionEnd <= item.start) continue;
       for (const note of neighbor.notes) {
-        const start = note.start + offset;
-        if (start < item.length && start + note.length > 0) notes.push(skillNote(note, offset));
+        if (note.start >= neighbor.length) continue;
+        // Match playback's piece-start and region-end limits, retaining written times for the skill.
+        const playedStart = Math.max(0, neighbor.start + note.start + note.startOffset);
+        const playedLength = Math.max(1, note.length + note.lengthOffset);
+        const playedEnd = Math.min(regionEnd, playedStart + playedLength);
+        if (playedStart < regionEnd && playedStart < targetEnd && playedEnd > item.start) {
+          notes.push(skillNote(note, neighbor.start - item.start));
+        }
       }
     }
     if (notes.length > 0) {

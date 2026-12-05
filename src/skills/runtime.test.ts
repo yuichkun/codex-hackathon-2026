@@ -60,26 +60,39 @@ describe('skill runtime', () => {
     expect(output.note).toContain('1');
   });
 
-  it('keeps the newest rebuild when the older load finishes late, then removes the skill', async () => {
-    const runtime = createSkillRuntime();
-    let finish!: (value: typeof pulse) => void;
-    const loading = new Promise<typeof pulse>((resolve) => {
-      finish = resolve;
-    });
-    const first = runtime.setSkill({ ...build, load: () => loading }).catch(() => undefined);
-    await runtime.setSkill({
-      ...build,
-      builtAt: 2,
-      load: async () => ({ ...pulse, title: 'New pulse' }),
-    });
-    finish(pulse);
-    await first;
-    expect((await runtime.describe('pulse')).title).toBe('New pulse');
+  it.each(['remove', 'replace'])(
+    'rejects pending page operations when a build changes (%s)',
+    async (change) => {
+      const runtime = createSkillRuntime();
+      const generate = vi.fn(pulse.generate);
+      let finish!: (value: typeof pulse) => void;
+      const loading = new Promise<typeof pulse>((resolve) => {
+        finish = resolve;
+      });
+      const first = runtime.setSkill({ ...build, load: () => loading });
+      const run = expect(runtime.run('pulse', data)).rejects.toThrow('replaced or removed');
+      const description = expect(runtime.describe('pulse')).rejects.toThrow('replaced or removed');
+      await Promise.resolve();
 
-    await runtime.setSkill({ ...build, builtAt: 3 });
-    await expect(runtime.describe('pulse')).rejects.toThrow();
-    await expect(runtime.run('pulse', data)).rejects.toThrow();
-  });
+      const next = { ...build, builtAt: 2 };
+      await runtime.setSkill(
+        change === 'remove'
+          ? next
+          : { ...next, load: async () => ({ ...pulse, title: 'New pulse' }) },
+      );
+      await Promise.all([run, description, first]);
+      finish({ ...pulse, generate });
+
+      if (change === 'remove') {
+        await expect(runtime.run('pulse', data)).rejects.toThrow('Unknown skill');
+        await expect(runtime.describe('pulse')).rejects.toThrow('Unknown skill');
+      } else {
+        expect((await runtime.describe('pulse')).title).toBe('New pulse');
+        expect((await runtime.run('pulse', data)).notes).toHaveLength(1);
+      }
+      expect(generate).not.toHaveBeenCalled();
+    },
+  );
 
   it('keeps build and module-loading errors available to describe and run', async () => {
     const runtime = createSkillRuntime();
