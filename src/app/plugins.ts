@@ -3,7 +3,7 @@
 import { shallowRef } from 'vue';
 import { apply } from '../core/apply.ts';
 import type { Op, Store, Transaction } from '../core/ops.ts';
-import type { Project, Track } from '../core/schema.ts';
+import type { PluginSlot, Project, Track } from '../core/schema.ts';
 import type {
   EngineConnection,
   EngineEvent,
@@ -148,27 +148,53 @@ export function createPluginControls(
     }
   }
 
-  async function capture(snapshot: Project): Promise<Project> {
+  async function captureSlot(
+    target: EngineConnection,
+    track: string,
+    slot: PluginSlot,
+    sent: PluginSlot | undefined,
+  ): Promise<Op | undefined> {
+    // Only refresh overrides already sent to this plugin. An app edit can still
+    // be waiting for the next plan when Save is pressed.
+    const overrides = new Set(
+      Object.keys(slot.params).filter((id) => sent?.params[id] === slot.params[id]),
+    );
+    const [{ state }, live] = await Promise.all([
+      target.request<Reply<'state'>>({ cmd: 'getState', slot: slot.id, id: nextRequest-- }),
+      overrides.size
+        ? target.request<Reply<'params'>>({ cmd: 'getParams', slot: slot.id, id: nextRequest-- })
+        : undefined,
+    ]);
+    const params = Object.fromEntries(
+      (live?.params ?? [])
+        .filter(
+          ({ id, value }) =>
+            overrides.has(id) && Math.fround(value) !== Math.fround(slot.params[id]!),
+        )
+        .map(({ id, value }) => [id, value]),
+    );
+    if (state !== slot.state || Object.keys(params).length)
+      return { op: 'setPlugin', track, slot: slot.id, state, params };
+  }
+
+  async function capture(
+    snapshot: Project,
+    sentProject: Project | null = snapshot,
+  ): Promise<Project> {
     const target = engine();
     // A stand-in cannot serialize the native plugin. Keep its last saved state.
     if (target.kind === 'fake') return snapshot;
-    const states = await Promise.all(
+    const sentSlots = new Map(
+      sentProject?.tracks.flatMap((track) => slots(track).map((slot) => [slot.id, slot] as const)),
+    );
+    const changes = await Promise.all(
       snapshot.tracks.flatMap((track) =>
-        slots(track).map(async (slot) => {
-          const { state } = await target.request<Reply<'state'>>({
-            cmd: 'getState',
-            slot: slot.id,
-            id: nextRequest--,
-          });
-          return { track: track.id, slot: slot.id, before: slot.state, state };
-        }),
+        slots(track).map((slot) => captureSlot(target, track.id, slot, sentSlots.get(slot.id))),
       ),
     );
     if (engine() !== target)
       throw new Error('The engine changed while capturing plugin states. Save again.');
-    const ops: Op[] = states
-      .filter(({ before, state }) => before !== state)
-      .map(({ track, slot, state }) => ({ op: 'setPlugin', track, slot, state }));
+    const ops = changes.filter((op) => op !== undefined);
     if (!ops.length) return snapshot;
     const tx: Transaction = { author: { kind: 'engine' }, label: 'Capture plugin states', ops };
     // A later edit may have removed a slot or opened another project while saving.
