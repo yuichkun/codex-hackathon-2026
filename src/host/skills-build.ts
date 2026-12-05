@@ -77,11 +77,18 @@ export async function buildSkill(folder: string, repo: string): Promise<BuiltSki
       platform: 'browser',
       bundle: true,
       write: false,
+      metafile: true,
       logLevel: 'silent',
       logOverride: { 'unsupported-dynamic-import': 'error', 'unsupported-require-call': 'error' },
       tsconfigRaw: {},
       plugins: [skillImports(root, resolve(repo, 'src/skills/kit.ts'))],
     });
+    const module = Object.values(build.metafile.outputs).find((output) => output.entryPoint);
+    // CommonJS interop synthesizes a default even when the skill has no ES module export.
+    const entryFormat = module?.entryPoint && build.metafile.inputs[module.entryPoint]?.format;
+    if (entryFormat !== 'esm' || !module?.exports.includes('default')) {
+      throw new Error(`${entry}: expected a default export for the skill`);
+    }
     result.code = build.outputFiles[0]!.text;
   } catch (error) {
     result.error = error instanceof Error ? error.message : String(error);
@@ -95,33 +102,41 @@ async function folderNames(root: string): Promise<string[]> {
 }
 
 async function seedSkills(root: string, repo: string): Promise<void> {
-  await mkdir(root, { recursive: true });
+  try {
+    await lstat(root);
+    return;
+  } catch (error) {
+    if (!hasCode(error, 'ENOENT')) throw error;
+  }
+
   const samples = join(repo, 'library/skills');
-  let names: string[];
+  let names: string[] = [];
   try {
     names = await folderNames(samples);
   } catch (error) {
-    if (hasCode(error, 'ENOENT')) return;
-    throw error;
+    if (!hasCode(error, 'ENOENT')) throw error;
   }
-  const existing = new Set(await readdir(root));
-  for (const name of names) {
-    if (existing.has(name)) continue;
-    // Copy beside skills/ so a failed copy never leaves a partial skill in the catalog.
-    const stage = await mkdtemp(join(dirname(root), '.seed-skill-'));
-    try {
-      await cp(join(samples, name), stage, { recursive: true });
-      const destination = join(root, name);
-      try {
-        await mkdir(destination);
-      } catch (error) {
-        if (hasCode(error, 'EEXIST')) continue;
-        throw error;
-      }
-      await rename(stage, destination);
-    } finally {
-      await rm(stage, { recursive: true, force: true });
+  if (!names.length) {
+    await mkdir(root, { recursive: true });
+    return;
+  }
+
+  // Publish the first complete catalog together. A failed copy can be retried on startup.
+  const library = dirname(root);
+  await mkdir(library, { recursive: true });
+  const stage = await mkdtemp(join(library, '.seed-skills-'));
+  try {
+    for (const name of names) {
+      await cp(join(samples, name), join(stage, name), { recursive: true });
     }
+    try {
+      await rename(stage, root);
+    } catch (error) {
+      // Another host may have finished initializing this library first.
+      if (!hasCode(error, 'ENOTEMPTY') && !hasCode(error, 'EEXIST')) throw error;
+    }
+  } finally {
+    await rm(stage, { recursive: true, force: true });
   }
 }
 

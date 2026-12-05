@@ -68,6 +68,17 @@ describe('buildSkill', () => {
     expect(built.error).toMatch(/skill\.ts:1/);
   });
 
+  it.each([
+    ['a named export', 'export const title = "Draft";'],
+    ['a CommonJS export', 'exports.title = "Draft";'],
+  ])('reports the entry file when the skill has only %s', async (_, source) => {
+    await write(join(folder, 'skill.ts'), source);
+    const built = await buildSkill(folder, repo);
+    expect(built.code).toBeUndefined();
+    expect(built.error).toContain('skill.ts');
+    expect(built.error).toMatch(/default export/i);
+  });
+
   it('reports syntax errors at the broken source line', async () => {
     await write(join(folder, 'skill.ts'), '// Pulse\nexport default }');
     const built = await buildSkill(folder, repo);
@@ -91,6 +102,26 @@ describe('watchSkills', () => {
     watcher = await watchSkills({ library, repo }, () => {});
     expect(await watcher.list()).toMatchObject([{ name: 'pulse', readme: 'My pulse.\n' }]);
     expect(await readFile(join(folder, 'README.md'), 'utf8')).toBe('My pulse.\n');
+  });
+
+  it('keeps a deleted sample out of the catalog after restart', async () => {
+    await write(join(repo, 'library/skills/pulse/skill.ts'), 'export default "Pulse";');
+    const events: BuiltSkill[] = [];
+    watcher = await watchSkills({ library, repo }, (skill) => events.push(skill));
+    expect(await watcher.list()).toMatchObject([{ name: 'pulse' }]);
+
+    await rm(folder, { recursive: true });
+    await vi.waitFor(() => expect(events).toHaveLength(1), { timeout: 3000 });
+    expect(events[0]).toMatchObject({ name: 'pulse' });
+    expect(events[0]?.code).toBeUndefined();
+    expect(events[0]?.error).toBeUndefined();
+    expect(await watcher.list()).toEqual([]);
+    watcher.close();
+    watcher = undefined;
+
+    watcher = await watchSkills({ library, repo }, () => {});
+    expect(await watcher.list()).toEqual([]);
+    await expect(readFile(join(folder, 'skill.ts'))).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
   it('notifies once for a burst of edits and removes deleted entries from the list', async () => {
