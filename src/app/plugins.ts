@@ -152,13 +152,20 @@ export function createPluginControls(
     target: EngineConnection,
     track: string,
     slot: PluginSlot,
-    sent: PluginSlot | undefined,
+    sentTrack: Track | undefined,
   ): Promise<Op | undefined> {
     // Only refresh overrides already sent to this plugin. An app edit can still
     // be waiting for the next plan when Save is pressed.
+    const sent = sentTrack && slots(sentTrack).find((item) => item.id === slot.id);
     const overrides = new Set(
       Object.keys(slot.params).filter((id) => sent?.params[id] === slot.params[id]),
     );
+    // The native value of an automated parameter reflects the line at the
+    // playhead. Keep its fixed value for when the line is removed.
+    for (const { target, points } of sentTrack?.lines ?? []) {
+      if (points.length && target.kind === 'param' && target.slot === slot.id)
+        overrides.delete(target.param);
+    }
     const [{ state }, live] = await Promise.all([
       target.request<Reply<'state'>>({ cmd: 'getState', slot: slot.id, id: nextRequest-- }),
       overrides.size
@@ -184,12 +191,10 @@ export function createPluginControls(
     const target = engine();
     // A stand-in cannot serialize the native plugin. Keep its last saved state.
     if (target.kind === 'fake') return snapshot;
-    const sentSlots = new Map(
-      sentProject?.tracks.flatMap((track) => slots(track).map((slot) => [slot.id, slot] as const)),
-    );
+    const sentTracks = new Map(sentProject?.tracks.map((track) => [track.id, track]));
     const changes = await Promise.all(
       snapshot.tracks.flatMap((track) =>
-        slots(track).map((slot) => captureSlot(target, track.id, slot, sentSlots.get(slot.id))),
+        slots(track).map((slot) => captureSlot(target, track.id, slot, sentTracks.get(track.id))),
       ),
     );
     if (engine() !== target)

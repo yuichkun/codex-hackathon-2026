@@ -2,6 +2,7 @@
 // No native plugin or audio device is required to verify the operations and saved state.
 import { describe, expect, it, vi } from 'vite-plus/test';
 import { demoProject } from '../core/fixtures.ts';
+import type { Project } from '../core/schema.ts';
 import { createStore } from '../core/store.ts';
 import { compilePlan } from '../engine/plan.ts';
 import type { EngineConnection, ParamInfo, PluginInfo } from '../engine/protocol.ts';
@@ -165,6 +166,50 @@ describe('plugin controls', () => {
       expect(instrument.params.tone).toBe(0.8);
     },
   );
+
+  it('preserves the fixed value under automation and captures other native edits on Save', async () => {
+    const { controls, request, store } = setup();
+    controls.insert('t1', piano);
+    const slot = store.project.tracks[0]!.instrument!.id;
+    controls.setParam('t1', slot, 'tone', 0.2);
+    controls.setParam('t1', slot, 'mix', 0.4);
+    controls.makeLine('t1', slot, 'tone', 0.8);
+    store.setSession({ playing: true });
+
+    // Automation drives tone. The editor changed mix before its notification arrived.
+    request.mockImplementation(async (command) => {
+      if (command.cmd === 'getState') return { ev: 'state', re: command.id, slot, state: 'MC44' };
+      if (command.cmd === 'getParams')
+        return {
+          ev: 'params',
+          re: command.id,
+          slot,
+          params: [
+            { ...tone, value: 0.8 },
+            { ...tone, id: 'mix', name: 'Mix', value: 0.8 },
+          ],
+        };
+      throw new Error('Unexpected engine request');
+    });
+
+    const saved = await controls.capture(store.project);
+    const reopened = createStore(JSON.parse(JSON.stringify(saved)) as Project);
+    const target = { kind: 'param', slot, param: 'tone' } as const;
+    expect(reopened.project.tracks[0]!.lines).toContainEqual({
+      target,
+      points: [
+        { at: saved.loop.start, value: 0.8 },
+        { at: saved.loop.start + saved.loop.length, value: 0.8 },
+      ],
+    });
+    const removed = reopened.commit({
+      author: { kind: 'human' },
+      ops: [{ op: 'setLine', track: 't1', target, points: [] }],
+    });
+    expect(removed.ok).toBe(true);
+    const track = compilePlan(reopened.project, { version: 1 }).tracks[0]!;
+    expect(track.instrument!.params).toMatchObject({ tone: 0.2, mix: 0.8 });
+  });
 
   it('keeps a slider edit that has not reached the native engine when Save starts', async () => {
     const { controls, request, store } = setup();
