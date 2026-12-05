@@ -9,6 +9,7 @@ import {
   PPQ,
   type ControlValue,
   type CurvePoint,
+  type Project,
   type Session,
 } from '../core/schema.ts';
 import { createStore } from '../core/store.ts';
@@ -117,7 +118,7 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
   let errorTimer: ReturnType<typeof setTimeout> | undefined;
   let frame: number | undefined;
   let version = 0;
-  let planSent = false;
+  let sentProject: Project | null = null;
   let disposed = false;
   let projectFolder: string | undefined;
   const pending: EngineCommand[] = [];
@@ -154,7 +155,7 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
       if (disposed || target !== engine || plan.version !== version || snapshot !== store.project)
         return;
       target.send({ cmd: 'setPlan', plan });
-      planSent = true;
+      sentProject = snapshot;
       for (const command of pending.splice(0)) target.send(command);
     } catch (reason) {
       showError(reason);
@@ -170,7 +171,7 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
   }
 
   function send(command: EngineCommand) {
-    if (planSent) engine.send(command);
+    if (sentProject) engine.send(command);
     else pending.push(command);
   }
 
@@ -439,7 +440,9 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
     const snapshot = store.project;
     const folder = projectFolder ?? snapshot.name;
     saving = saving
-      .then(async () => host.storage.saveProject(folder, await plugins.capture(snapshot)))
+      .then(async () =>
+        host.storage.saveProject(folder, await plugins.capture(snapshot, sentProject)),
+      )
       .catch(showError);
     return saving;
   }
