@@ -83,13 +83,17 @@
     }
   }
 
+  function prepareKit() {
+    return Promise.all(Array.from(voices.values(), loadDefault));
+  }
+
   // Call from a user gesture. The resolved context exposes the audio clock.
   async function enableAudio() {
     const ctx = audioContext();
     enabling++;
     try {
       const resumed = ctx.state === 'running' ? Promise.resolve() : ctx.resume();
-      await Promise.all([resumed, ...Array.from(voices.values(), loadDefault)]);
+      await Promise.all([resumed, prepareKit()]);
       enabled = true;
       if (ctx.state === 'running') flush();
       else pending.length = 0;
@@ -173,5 +177,5 @@
     return play(voice, velocity, time);
   }
 
-  window.beatDrums = { enableAudio, send, setSample, schedule };
+  window.beatDrums = { prepareKit, enableAudio, send, setSample, schedule };
 })();

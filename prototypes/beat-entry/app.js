@@ -1,6 +1,14 @@
 (() => {
   'use strict';
 
+  if (new URLSearchParams(location.search).get('calibration') === '1') {
+    // Keep the bundled kit available if the phone loses its connection after opening the page.
+    // A first tap retries any sample that could not be prepared.
+    window.beatDrums.prepareKit().catch(() => {});
+    window.setupCalibration();
+    return;
+  }
+
   const regions = new Map();
   const undoStack = [];
   const editor = document.querySelector('dialog');

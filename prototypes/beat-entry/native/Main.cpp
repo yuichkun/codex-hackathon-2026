@@ -5,8 +5,10 @@ namespace
 {
 using Browser = juce::WebBrowserComponent;
 
-std::optional<Browser::Resource> loadResource(const juce::String& path)
+std::optional<Browser::Resource> loadResource(const juce::String& requestPath)
 {
+    // WebView2 includes the query in a resource request; WebKit supplies the path.
+    const auto path = requestPath.upToFirstOccurrenceOf("?", false, false);
     struct Asset
     {
         const char* path;
@@ -18,6 +20,9 @@ std::optional<Browser::Resource> loadResource(const juce::String& path)
     const Asset assets[] = {
         {"/", "text/html", BinaryData::index_html, BinaryData::index_htmlSize},
         {"/app.js", "text/javascript", BinaryData::app_js, BinaryData::app_jsSize},
+        {"/calibration-data.js", "text/javascript", BinaryData::calibrationdata_js, BinaryData::calibrationdata_jsSize},
+        {"/calibration.js", "text/javascript", BinaryData::calibration_js, BinaryData::calibration_jsSize},
+        {"/calibration.css", "text/css", BinaryData::calibration_css, BinaryData::calibration_cssSize},
         {"/rhythm.js", "text/javascript", BinaryData::rhythm_js, BinaryData::rhythm_jsSize},
         {"/performances.js", "text/javascript", BinaryData::performances_js, BinaryData::performances_jsSize},
         {"/groove-examples.js", "text/javascript", BinaryData::grooveexamples_js, BinaryData::grooveexamples_jsSize},
@@ -60,7 +65,8 @@ public:
 
     bool pageAboutToLoad(const juce::String& url) override
     {
-        return url == getResourceProviderRoot() || url == "about:blank";
+        const auto& root = getResourceProviderRoot();
+        return url == root || url == root + "?calibration=1" || url == "about:blank";
     }
 };
 

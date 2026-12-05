@@ -11,6 +11,9 @@ FetchContent_MakeAvailable(JUCE)
 juce_add_binary_data(BeatEntryPage SOURCES
     ../index.html
     ../app.js
+    ../calibration-data.js
+    ../calibration.js
+    ../calibration.css
     ../rhythm.js
     ../performances.js
     ../groove-examples.js
