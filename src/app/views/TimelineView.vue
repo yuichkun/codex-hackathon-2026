@@ -453,7 +453,7 @@ function finishDrag(event: PointerEvent) {
   position: absolute;
   top: 0;
   bottom: 0;
-  width: 9px;
+  width: min(9px, 25%);
   cursor: ew-resize;
 }
 .loop-start {
@@ -468,7 +468,7 @@ function finishDrag(event: PointerEvent) {
   position: absolute;
   top: 3px;
   bottom: 3px;
-  left: 4px;
+  left: calc(50% - 0.5px);
   width: 1px;
   background: var(--bg);
 }
