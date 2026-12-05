@@ -87,6 +87,23 @@ describe('Drift', () => {
     expect(notes[3]?.start).toBe(1440);
   });
 
+  it.each([
+    { length: 100, audible: [] },
+    { length: 240, audible: [[0, 40]] },
+  ])('clips a $length-tick note starting 200 ticks early', ({ length, audible }) => {
+    const model = input({ copies: 1, maxDrift: 0 });
+    model.range.length = 960;
+    model.material = [[{ pitch: 60, start: 0, startOffset: -200, length }]];
+
+    const { notes } = drift.generate(model);
+    expect(
+      notes.map((note) => [
+        note.start + (note.startOffset ?? 0),
+        note.length + (note.lengthOffset ?? 0),
+      ]),
+    ).toEqual(audible);
+  });
+
   it('keeps written and played notes in a partial region and omits out-of-register copies', () => {
     const model = input({ copies: 3, interval: 12, maxDrift: 0.15, shape: [1] });
     model.range.length = 1761;

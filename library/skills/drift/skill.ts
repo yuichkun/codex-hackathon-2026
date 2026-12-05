@@ -82,21 +82,20 @@ export default defineSkill({
           if (pitch < 0 || pitch > 127) continue;
           const delay = Math.round((maxDelay * voice) / Math.max(1, voices - 1));
           const start = base + Math.floor(delay / grid) * grid;
-          const played = Math.max(0, at + (source.startOffset ?? 0) + delay);
-          if (start >= range.length || played >= range.length) continue;
+          const onset = at + (source.startOffset ?? 0) + delay;
+          const release = onset + source.length + (source.lengthOffset ?? 0);
+          const playedStart = Math.max(0, onset);
+          const playedEnd = Math.min(range.length, release);
+          if (start >= range.length || playedEnd <= playedStart) continue;
           const length = Math.min(source.length, range.length - start);
-          const playedLength = Math.min(
-            source.length + (source.lengthOffset ?? 0),
-            range.length - played,
-          );
           notes.push({
             ...(pitch === source.pitch && source.spelling ? { spelling: source.spelling } : {}),
             pitch,
             start,
             length,
             velocity: source.velocity ?? 80,
-            startOffset: played - start,
-            lengthOffset: playedLength - length,
+            startOffset: playedStart - start,
+            lengthOffset: playedEnd - playedStart - length,
           });
         }
       }
