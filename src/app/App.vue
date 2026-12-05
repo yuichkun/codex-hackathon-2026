@@ -1,10 +1,12 @@
-<!-- Hosts the arrangement, transport and focused note editor for the current project. -->
+<!-- Hosts the arrangement, transport, skill controls and note editor for the current project. -->
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { getHost } from '../host/index.ts';
 import { createAppState } from './app-state.ts';
 import AiPanel from './views/AiPanel.vue';
 import PianoRollView from './views/PianoRollView.vue';
+import SkillBrowser from './views/SkillBrowser.vue';
+import SkillPanel from './views/SkillPanel.vue';
 import TimelineView from './views/TimelineView.vue';
 import TransportBar from './views/TransportBar.vue';
 
@@ -33,6 +35,11 @@ watch(
   { flush: 'sync' },
 );
 
+const { skills, focusedSkill, focusedSkillStatus, skillPanelEvents } = state;
+const selectedTrack = computed(() =>
+  project.value.tracks.find((track) => track.id === session.value.selection.tracks[0]),
+);
+
 function onKeyDown(event: KeyboardEvent) {
   if (event.defaultPrevented || event.isComposing || event.altKey) return;
   const command = event.metaKey || event.ctrlKey;
@@ -44,9 +51,15 @@ function onKeyDown(event: KeyboardEvent) {
   }
 
   const target = event.target;
+  const undoOnSkillControl =
+    command &&
+    key === 'z' &&
+    target instanceof HTMLElement &&
+    target.matches('.skill-panel :is(input[type="range"], input[type="checkbox"], select)');
   if (
     target instanceof HTMLElement &&
-    (target.isContentEditable || target.closest('input, textarea, select'))
+    (target.isContentEditable || target.closest('input, textarea, select')) &&
+    !undoOnSkillControl
   )
     return;
 
@@ -97,6 +110,18 @@ onBeforeUnmount(() => {
         @transaction="state.commit"
         @session="state.setSession"
         @seek="state.seek"
+      />
+      <SkillBrowser :skills="skills" :track="selectedTrack?.name" @place="state.placeSkill" />
+      <SkillPanel
+        v-if="focusedRegion?.source.kind === 'skill'"
+        :key="`skill-${focusedRegion.id}`"
+        :skill="
+          focusedSkill ?? { title: focusedRegion.source.skill, description: '', controls: {} }
+        "
+        :source="focusedRegion.source"
+        :note="focusedSkillStatus?.note"
+        :error="focusedSkillStatus?.error"
+        v-on="skillPanelEvents"
       />
       <PianoRollView
         v-if="focusedRegion"
