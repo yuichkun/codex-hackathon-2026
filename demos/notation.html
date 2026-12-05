@@ -1,0 +1,53 @@
+<!doctype html>
+<!-- Standalone score for the written phrase in the fixture project. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Notation · Demo</title>
+    <style>
+      body.notation-demo {
+        background: var(--panel);
+      }
+      main {
+        width: min(1200px, 100%);
+        margin: auto;
+        padding: clamp(24px, 6vw, 84px) clamp(16px, 4vw, 64px);
+      }
+      h1 {
+        font-size: clamp(32px, 5vw, 52px);
+        font-weight: 550;
+        letter-spacing: -0.055em;
+        margin: 0 0 28px;
+      }
+      .playhead {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-top: 20px;
+      }
+      .playhead span {
+        margin-right: 8px;
+        font-size: 13px;
+      }
+      .playhead button {
+        min-width: 34px;
+        min-height: 32px;
+        font-family: var(--mono);
+      }
+      .playhead button[aria-pressed='true'] {
+        color: var(--bg);
+        background: var(--selected);
+        border-color: var(--selected);
+      }
+    </style>
+  </head>
+  <body class="notation-demo">
+    <main>
+      <h1>Notation</h1>
+      <div id="notation-demo"></div>
+    </main>
+    <script type="module" src="./notation.ts"></script>
+  </body>
+</html>

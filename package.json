@@ -15,6 +15,7 @@
     "app:built": "vp run build && vp run host:build && electron ."
   },
   "dependencies": {
+    "verovio": "^6.4.1",
     "vue": "^3.5.43"
   },
   "devDependencies": {
