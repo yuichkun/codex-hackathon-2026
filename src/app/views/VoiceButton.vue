@@ -6,10 +6,12 @@ defineProps<{
   available: boolean;
   detail?: string;
   notice?: string;
+  undelivered?: { text: string; uncertain: boolean };
+  retryEnabled?: boolean;
   partial: string;
   level: number;
 }>();
-const emit = defineEmits<{ toggle: [] }>();
+const emit = defineEmits<{ toggle: []; retry: [] }>();
 </script>
 
 <template>
@@ -36,6 +38,19 @@ const emit = defineEmits<{ toggle: [] }>();
     <p v-if="partial && state === 'listening'" class="partial">
       <span>Live transcript</span>{{ partial }}
     </p>
+    <div v-if="undelivered" class="delivery">
+      <p role="status">
+        <strong>{{ undelivered.uncertain ? 'Delivery unconfirmed' : 'Not sent' }}</strong>
+        <span v-if="undelivered.uncertain"
+          >Codex may have received this command. Retrying could send it twice.</span
+        >
+        <span v-else>Codex could not accept this command.</span>
+      </p>
+      <p class="saved-command" tabindex="0" aria-label="Voice command">{{ undelivered.text }}</p>
+      <button type="button" :disabled="!retryEnabled" @click="emit('retry')">
+        Retry voice command
+      </button>
+    </div>
   </section>
   <Teleport to="body">
     <div v-if="notice" class="voice-toast" role="status">
@@ -104,6 +119,23 @@ p {
   display: block;
   color: var(--human);
   font: 600 11px/1.5 var(--mono);
+}
+.delivery {
+  margin-top: 8px;
+}
+.delivery strong {
+  display: block;
+  color: var(--warning);
+}
+.saved-command {
+  max-height: 5.5em;
+  overflow-y: auto;
+  margin-block: 6px;
+  padding: 4px 8px;
+  border-inline-start: 2px solid var(--human);
+  background: var(--bg);
+  white-space: pre-wrap;
+  user-select: text;
 }
 .voice-toast {
   position: fixed;

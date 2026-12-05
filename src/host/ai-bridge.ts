@@ -13,7 +13,13 @@ import { Rpc } from './ai/rpc.ts';
 type Fields = Record<string, unknown>;
 type SendRequest = Parameters<HostAi['send']>[0];
 type Launch = (cwd: string) => ChildProcessWithoutNullStreams;
-type Turn = { id: string; turnId?: string; starting?: Promise<void>; early: AiEventWithTurn[] };
+type DispatchStatus = 'accepted' | 'not-sent' | 'unknown';
+type Turn = {
+  id: string;
+  turnId?: string;
+  starting?: Promise<DispatchStatus>;
+  early: AiEventWithTurn[];
+};
 type AiEventWithTurn = { turnId: string; event: AiEvent };
 
 function fields(value: unknown): Fields | undefined {
@@ -312,12 +318,14 @@ export function register(context: HostContext, spawnServer: Launch = launch): ()
     return connecting;
   }
 
-  async function start(turn: Turn, request: SendRequest) {
+  async function start(turn: Turn, request: SendRequest): Promise<DispatchStatus> {
+    let submitted = false;
     try {
       await connect();
-      if (active !== turn) return;
+      if (active !== turn) return 'not-sent';
       if (!rpc || !threadId || status.state !== 'ready')
         throw new Error(status.detail ?? 'Codex is unavailable.');
+      submitted = true;
       const response = await rpc.request('turn/start', {
         threadId,
         environments: localEnvironment(cwd),
@@ -333,15 +341,18 @@ export function register(context: HostContext, spawnServer: Launch = launch): ()
           excludeSlashTmp: true,
         },
       });
-      if (active !== turn) return;
-      turn.turnId = nestedId(response.turn);
-      if (!turn.turnId) throw new Error('Codex did not return a turn ID.');
+      const startedId = nestedId(response.turn);
+      if (!startedId) throw new Error('Codex did not return a turn ID.');
+      if (active !== turn) return 'accepted';
+      turn.turnId = startedId;
       for (const { turnId, event } of turn.early) {
         if (turnId === turn.turnId) deliver(turn, event);
       }
       turn.early.length = 0;
+      return 'accepted';
     } catch (error) {
       fail(turn, error);
+      return submitted ? 'unknown' : 'not-sent';
     }
   }
 
@@ -361,24 +372,29 @@ export function register(context: HostContext, spawnServer: Launch = launch): ()
     const turn: Turn = { id: request.id, early: [] };
     active = turn;
     turn.starting = start(turn, request);
+    return turn.starting;
   }
 
-  async function control(id: string, text?: string) {
+  async function control(id: string, text?: string): Promise<DispatchStatus> {
     const turn = active;
-    if (!turn || turn.id !== id) return;
+    if (!turn || turn.id !== id) return 'not-sent';
     await turn.starting;
-    if (active !== turn || !turn.turnId || !rpc) return;
+    if (active !== turn || !turn.turnId || !rpc) return 'not-sent';
     try {
-      if (text === undefined)
+      if (text === undefined) {
         await rpc.request('turn/interrupt', { threadId, turnId: turn.turnId });
-      else
-        await rpc.request('turn/steer', {
-          threadId,
-          expectedTurnId: turn.turnId,
-          input: [inputText(text)],
-        });
+        return 'accepted';
+      }
+      const reply = await rpc.request('turn/steer', {
+        threadId,
+        expectedTurnId: turn.turnId,
+        input: [inputText(text)],
+      });
+      return reply.turnId === turn.turnId ? 'accepted' : 'unknown';
     } catch (error) {
       if (active === turn) emit({ id, kind: 'activity', text: detail(error) });
+      // The request may have been applied before its reply was lost.
+      return 'unknown';
     }
   }
 
@@ -392,11 +408,32 @@ export function register(context: HostContext, spawnServer: Launch = launch): ()
         if (status.state === 'signin' || status.state === 'starting') await connect();
         return status;
       case 'send':
-        return send(args[0]);
+        void send(args[0]);
+        return;
+      case 'sendVoice': {
+        const request = fields(args[0]);
+        if (
+          !request ||
+          typeof request.id !== 'string' ||
+          !request.id ||
+          typeof request.text !== 'string' ||
+          !request.text.trim() ||
+          typeof request.context !== 'string'
+        )
+          throw new Error('Expected a request ID, context and a spoken instruction.');
+        if (active) return active.id === request.id ? 'unknown' : 'not-sent';
+        return send({ id: request.id, text: request.text, context: request.context });
+      }
       case 'steer':
+        await control(args[0], args[1]);
+        return;
+      case 'steerVoice':
+        if (typeof args[0] !== 'string' || typeof args[1] !== 'string' || !args[1].trim())
+          throw new Error('Expected a turn ID and a spoken instruction.');
         return control(args[0], args[1]);
       case 'stop':
-        return control(args[0]);
+        await control(args[0]);
+        return;
       case 'setModel':
         if (typeof args[0] !== 'string' || active) return status;
         model = args[0];

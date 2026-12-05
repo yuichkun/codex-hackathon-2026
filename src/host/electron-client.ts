@@ -8,6 +8,7 @@
 //   CHANNELS.aiToolResult            ipcMain.on(channel, (event, { callId, result }) => …)
 //   host → page                      window.webContents.send(channel, payload)
 import type { ToolCall, ToolResult } from '../ai/tools.ts';
+import type { VoiceReceipt, VoiceTransport } from '../ai/voice.ts';
 import type { AudioRef } from '../core/schema.ts';
 import { registerStorageAudioPath } from '../engine/fake/imported-audio.ts';
 import type { EngineCommand, EngineConnection, EngineEvent } from '../engine/protocol.ts';
@@ -89,8 +90,20 @@ function skills(bridge: HostBridge): HostSkills {
   };
 }
 
+function voiceTransport(bridge: HostBridge): VoiceTransport {
+  async function submit(method: keyof VoiceTransport, ...args: unknown[]): Promise<VoiceReceipt> {
+    const receipt = await bridge.invoke(CHANNELS.ai, method, ...args);
+    return receipt === 'accepted' || receipt === 'not-sent' ? receipt : 'unknown';
+  }
+  return {
+    sendVoice: (request) => submit('sendVoice', request),
+    steerVoice: (id, text) => submit('steerVoice', id, text),
+  };
+}
+
 function ai(bridge: HostBridge): HostAi {
   return {
+    ...voiceTransport(bridge),
     status: () => bridge.invoke(CHANNELS.ai, 'status') as Promise<AiStatus>,
     onStatus: (listener) => bridge.on(CHANNELS.aiStatus, (status) => listener(status as AiStatus)),
     send: (request) => void bridge.invoke(CHANNELS.ai, 'send', request),

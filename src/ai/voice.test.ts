@@ -1,8 +1,12 @@
 // Exercise one voice session with a fake microphone, peer and signaling transport.
 // No audio devices, network requests or API credentials are needed.
 import { afterEach, beforeEach, expect, it, vi } from 'vite-plus/test';
-import { computed, ref } from 'vue';
-import { createVoiceFeedback, createVoiceInput, deliverVoiceCommand } from './voice.ts';
+import {
+  createVoiceDeliveryQueue,
+  createVoiceFeedback,
+  createVoiceInput,
+  type VoiceDelivery,
+} from './voice.ts';
 
 function deferred<T>() {
   let resolve!: (v: T) => void;
@@ -213,35 +217,24 @@ it('closes the microphone and offers another attempt after the data channel disc
   input.stop();
 });
 
-it('sends the first committed turn and steers the next even when their finals arrive in reverse', async () => {
+it('delivers committed utterances once in speech order when their finals arrive in reverse', async () => {
   const { input, channel, events } = setup();
-  const busy = ref(false);
-  const ai = {
-    busy: computed(() => busy.value),
-    send: vi.fn(() => {
-      busy.value = true;
-    }),
-    steer: vi.fn(),
-  };
-  events.onFinal.mockImplementation((text: string) => deliverVoiceCommand(ai, text));
   await input.start();
   channel.onopen!();
   const receive = channel.onmessage!;
   receive(committed('item-1', null));
   receive(committed('item-2', 'item-1'));
   receive(frame('delta', { delta: 'Add bass' }));
-  expect(ai.send).not.toHaveBeenCalled();
+  expect(events.onFinal).not.toHaveBeenCalled();
   const first = frame('completed', { transcript: 'Add bass.' });
   const next = frame('completed', { item_id: 'item-2', transcript: 'Keep it low.' });
   receive(next);
-  expect(ai.send).not.toHaveBeenCalled();
-  expect(ai.steer).not.toHaveBeenCalled();
+  expect(events.onFinal).not.toHaveBeenCalled();
   receive(first);
   receive(committed('item-1', null));
   receive(first);
   receive(next);
-  expect(ai.send).toHaveBeenCalledExactlyOnceWith('Add bass.');
-  expect(ai.steer).toHaveBeenCalledExactlyOnceWith('Keep it low.');
+  expect(events.onFinal.mock.calls).toEqual([['Add bass.'], ['Keep it low.']]);
   input.stop();
 });
 
@@ -347,4 +340,119 @@ it('cancels the pending dismissal when voice feedback is disposed', () => {
   show.mockClear();
   vi.advanceTimersByTime(5000);
   expect(show).not.toHaveBeenCalled();
+});
+
+function setupDeliveryQueue() {
+  const deliver = vi.fn<(text: string) => Promise<VoiceDelivery>>();
+  const callbacks = { pending: vi.fn(), accepted: vi.fn(), failed: vi.fn() };
+  const queue = createVoiceDeliveryQueue({ deliver, ...callbacks });
+  return { queue, deliver, ...callbacks };
+}
+
+it('waits for each accepted delivery before sending the next phrase', async () => {
+  const { queue, deliver, pending, accepted, failed } = setupDeliveryQueue();
+  const first = deferred<VoiceDelivery>();
+  const second = deferred<VoiceDelivery>();
+  deliver.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+  queue.enqueue('Add bass.');
+  queue.enqueue('Make it low.');
+  await vi.advanceTimersByTimeAsync(0);
+  expect(deliver.mock.calls).toEqual([['Add bass.']]);
+  expect(accepted).not.toHaveBeenCalled();
+  first.resolve({ status: 'accepted', id: 'turn-1' });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(accepted.mock.calls).toEqual([['turn-1', 'Add bass.']]);
+  expect(deliver.mock.calls).toEqual([['Add bass.'], ['Make it low.']]);
+  second.resolve({ status: 'accepted', id: 'turn-2' });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(accepted.mock.calls).toEqual([
+    ['turn-1', 'Add bass.'],
+    ['turn-2', 'Make it low.'],
+  ]);
+  expect(pending).toHaveBeenCalledTimes(2);
+  expect(failed).not.toHaveBeenCalled();
+  queue.dispose();
+});
+
+it('retains an unsent phrase and all later phrases until a single explicit retry succeeds', async () => {
+  const { queue, deliver, failed, accepted } = setupDeliveryQueue();
+  const retry = deferred<VoiceDelivery>();
+  deliver
+    .mockResolvedValueOnce({ status: 'not-sent' })
+    .mockReturnValueOnce(retry.promise)
+    .mockResolvedValue({ status: 'accepted', id: 'one-turn' });
+  queue.enqueue('First.');
+  queue.enqueue('Second.');
+  await vi.advanceTimersByTimeAsync(0);
+  expect(failed).toHaveBeenCalledExactlyOnceWith('First.', false);
+  queue.enqueue('Third.');
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(deliver.mock.calls).toEqual([['First.']]);
+  expect(accepted).not.toHaveBeenCalled();
+  queue.retry();
+  queue.retry();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(deliver.mock.calls).toEqual([['First.'], ['First.']]);
+  retry.resolve({ status: 'accepted', id: 'one-turn' });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(deliver.mock.calls).toEqual([['First.'], ['First.'], ['Second.'], ['Third.']]);
+  expect(accepted.mock.calls).toEqual([
+    ['one-turn', 'First.'],
+    ['one-turn', 'Second.'],
+    ['one-turn', 'Third.'],
+  ]);
+  queue.dispose();
+});
+
+it.each(['unknown', 'rejection'] as const)(
+  'treats %s delivery as uncertain and waits for a manual retry',
+  async (result) => {
+    const { queue, deliver, failed, accepted } = setupDeliveryQueue();
+    if (result === 'unknown') deliver.mockResolvedValueOnce({ status: 'unknown' });
+    else deliver.mockRejectedValueOnce(new Error('Uncertain mocked delivery'));
+    queue.enqueue('Hold the chord.');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(failed).toHaveBeenCalledExactlyOnceWith('Hold the chord.', true);
+    queue.enqueue('Then drums.');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(deliver).toHaveBeenCalledOnce();
+    expect(accepted).not.toHaveBeenCalled();
+    queue.dispose();
+  },
+);
+
+it.each(['accepted', 'unknown'] as const)(
+  'ignores a late %s acknowledgement and queued work after disposal',
+  async (status) => {
+    const { queue, deliver, accepted, failed } = setupDeliveryQueue();
+    const response = deferred<VoiceDelivery>();
+    deliver.mockReturnValueOnce(response.promise);
+    queue.enqueue('Add violin.');
+    queue.enqueue('Then cello.');
+    await vi.advanceTimersByTimeAsync(0);
+    queue.dispose();
+    response.resolve(status === 'accepted' ? { status, id: 'stale' } : { status });
+    queue.retry();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(deliver).toHaveBeenCalledOnce();
+    expect(accepted).not.toHaveBeenCalled();
+    expect(failed).not.toHaveBeenCalled();
+  },
+);
+
+it('stops following the previous voice turn and cancels its dismissal timer while delivery is pending', () => {
+  const show = vi.fn();
+  const feedback = createVoiceFeedback(show);
+  feedback.heard('old', 'Write a melody.');
+  vi.advanceTimersByTime(3000);
+  feedback.pending();
+  show.mockClear();
+  feedback.receive({ id: 'old', kind: 'activity', text: 'Stale progress' });
+  feedback.receive({ id: 'old', kind: 'done', status: 'completed' });
+  vi.advanceTimersByTime(5000);
+  expect(show).not.toHaveBeenCalled();
+  feedback.heard('new', 'Use piano.');
+  feedback.receive({ id: 'new', kind: 'activity', text: 'Writing piano' });
+  expect(show).toHaveBeenLastCalledWith('Writing piano');
+  feedback.dispose();
 });

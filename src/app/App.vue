@@ -10,9 +10,9 @@ import {
   watch,
 } from 'vue';
 import {
+  createVoiceDeliveryQueue,
   createVoiceFeedback,
   createVoiceInput,
-  deliverVoiceCommand,
   type VoiceState,
 } from '../ai/voice.ts';
 import type { HostVoice } from '../host/api.ts';
@@ -42,6 +42,7 @@ const voicePartial = ref('');
 const voiceLevel = ref(0);
 const voiceError = ref('');
 const voiceNotice = ref('');
+const undelivered = ref<{ text: string; uncertain: boolean }>();
 const feedback = createVoiceFeedback((message) => {
   voiceNotice.value = message;
 });
@@ -54,6 +55,23 @@ const voiceDetail = computed(
     voiceStatus.value.detail ||
     (status.value?.state !== 'ready' ? 'Voice commands need a ready studio assistant.' : ''),
 );
+const voiceCommands = createVoiceDeliveryQueue({
+  deliver: (text) => state.ai.sendVoice(text),
+  pending() {
+    undelivered.value = undefined;
+    feedback.pending();
+  },
+  accepted(id, text) {
+    feedback.heard(id, text);
+    // The terminal event can reach the page before the IPC acknowledgment.
+    const done = items.value.findLast((item) => item.id === id && item.kind === 'done');
+    if (done?.kind === 'done') feedback.receive(done);
+  },
+  failed(text, uncertain) {
+    undelivered.value = { text, uncertain };
+    feedback.failed(uncertain);
+  },
+});
 const voice =
   voiceHost &&
   createVoiceInput(voiceHost, {
@@ -69,12 +87,7 @@ const voice =
     onError: (message) => {
       voiceError.value = message;
     },
-    onFinal(text) {
-      if (!voiceAvailable.value) return;
-      deliverVoiceCommand(state.ai, text);
-      const input = items.value.at(-1);
-      if (input?.kind === 'human') feedback.heard(input.id, text);
-    },
+    onFinal: voiceCommands.enqueue,
   });
 
 function toggleVoice() {
@@ -104,6 +117,7 @@ onBeforeUnmount(() => voice?.stop());
 const detachVoiceFeedback = voiceHost && getHost().ai?.onEvent(feedback.receive);
 onBeforeUnmount(() => {
   detachVoiceFeedback?.();
+  voiceCommands.dispose();
   feedback.dispose();
 });
 
@@ -383,6 +397,9 @@ onBeforeUnmount(() => {
         :partial="voicePartial"
         :level="voiceLevel"
         :notice="voiceNotice"
+        :undelivered="undelivered"
+        :retry-enabled="status?.state === 'ready'"
+        @retry="voiceCommands.retry"
         @toggle="toggleVoice"
         @keydown.space.stop
       />

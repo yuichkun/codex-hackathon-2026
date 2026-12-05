@@ -1,15 +1,80 @@
 // Opens a microphone and a transcription-only WebRTC session on the user's request.
 // Only completed utterances leave this module. Stopping invalidates pending work immediately.
-import type { AiEvent, HostVoice } from '../host/api.ts';
-import type { createAiSession } from './session.ts';
+import type { AiEvent, HostAi, HostVoice } from '../host/api.ts';
 
-// Reuse the typed-input session so speech appears in the same conversation.
-export function deliverVoiceCommand(
-  ai: Pick<ReturnType<typeof createAiSession>, 'busy' | 'send' | 'steer'>,
-  text: string,
-) {
-  if (ai.busy.value) ai.steer(text);
-  else ai.send(text);
+// Voice-only capability of the Electron client. Other hosts can still implement HostAi as-is.
+export type VoiceReceipt = 'accepted' | 'not-sent' | 'unknown';
+export interface VoiceTransport {
+  sendVoice(request: Parameters<HostAi['send']>[0]): Promise<VoiceReceipt>;
+  steerVoice(id: string, text: string): Promise<VoiceReceipt>;
+}
+
+export function tryVoiceStart(
+  ai: HostAi,
+  request: Parameters<HostAi['send']>[0],
+): Promise<VoiceReceipt> {
+  const client: HostAi & Partial<VoiceTransport> = ai;
+  return client.sendVoice?.(request) ?? Promise.resolve('not-sent');
+}
+
+export function tryVoiceSteer(ai: HostAi, id: string, text: string): Promise<VoiceReceipt> {
+  const client: HostAi & Partial<VoiceTransport> = ai;
+  return client.steerVoice?.(id, text) ?? Promise.resolve('not-sent');
+}
+
+export type VoiceDelivery = { status: 'accepted'; id: string } | { status: 'not-sent' | 'unknown' };
+
+export function createVoiceDeliveryQueue(callbacks: {
+  deliver(text: string): Promise<VoiceDelivery>;
+  pending(): void;
+  accepted(id: string, text: string): void;
+  failed(text: string, uncertain: boolean): void;
+}) {
+  const waiting: string[] = [];
+  let state: 'idle' | 'sending' | 'failed' = 'idle';
+  let disposed = false;
+
+  async function deliverNext() {
+    const text = waiting[0];
+    if (state !== 'idle' || text === undefined) return;
+    state = 'sending';
+    callbacks.pending();
+    if (disposed) return;
+    let result: VoiceDelivery;
+    try {
+      result = await callbacks.deliver(text);
+    } catch {
+      // An IPC failure may occur after the host received the command.
+      result = { status: 'unknown' };
+    }
+    if (disposed) return;
+    if (result.status !== 'accepted') {
+      state = 'failed';
+      callbacks.failed(text, result.status === 'unknown');
+      return;
+    }
+    waiting.shift();
+    state = 'idle';
+    callbacks.accepted(result.id, text);
+    void deliverNext();
+  }
+
+  return {
+    enqueue(text: string) {
+      if (disposed || !text.trim()) return;
+      waiting.push(text);
+      void deliverNext();
+    },
+    retry() {
+      if (state !== 'failed') return;
+      state = 'idle';
+      void deliverNext();
+    },
+    dispose() {
+      disposed = true;
+      waiting.length = 0;
+    },
+  };
 }
 
 // The corner notification follows the latest spoken request without taking keyboard focus.
@@ -25,7 +90,24 @@ export function createVoiceFeedback(show: (message: string) => void) {
     timer = setTimeout(() => show(''), 4_000);
   }
 
+  function clear() {
+    request = null;
+    clearTimeout(timer);
+    show('');
+  }
+
   return {
+    pending() {
+      if (!disposed) clear();
+    },
+    failed(uncertain: boolean) {
+      if (disposed) return;
+      flash(
+        uncertain
+          ? 'Voice delivery unconfirmed. Check the assistant.'
+          : 'Voice command not sent. Retry in the assistant.',
+      );
+    },
     heard(requestId: string, text: string) {
       if (disposed) return;
       request = requestId;
@@ -50,9 +132,7 @@ export function createVoiceFeedback(show: (message: string) => void) {
     },
     dispose() {
       disposed = true;
-      request = null;
-      clearTimeout(timer);
-      show('');
+      clear();
     },
   };
 }

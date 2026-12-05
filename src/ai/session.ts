@@ -6,6 +6,7 @@ import type { AiStatus, HostAi } from '../host/api.ts';
 import { describeContext } from './describe.ts';
 import { createToolHandlers, type ToolDependencies } from './handlers.ts';
 import type { RunTool } from './tools.ts';
+import { tryVoiceStart, tryVoiceSteer, type VoiceDelivery } from './voice.ts';
 
 // HostAi serves tools for the lifetime of the page. Keep one listener across editor remounts.
 const handlers = new WeakMap<HostAi, RunTool | null>();
@@ -64,15 +65,47 @@ export function createAiSession(ai: HostAi | null, deps: ToolDependencies) {
     );
   }
 
-  function send(input: string) {
-    const text = input.trim();
-    if (disposed || !ai || status.value?.state !== 'ready' || busy.value || !text) return;
+  function prepareTurn(text: string) {
     const id = crypto.randomUUID();
     const { store } = deps;
     const context = describeContext(store.project, store.session);
     active.value = id;
-    events.push({ id, kind: 'human', text });
-    ai.send({ id, text, context });
+    return { id, text, context };
+  }
+
+  function send(input: string) {
+    const text = input.trim();
+    if (disposed || !ai || status.value?.state !== 'ready' || busy.value || !text) return;
+    const request = prepareTurn(text);
+    events.push({ id: request.id, kind: 'human', text });
+    ai.send(request);
+  }
+
+  async function sendVoice(input: string): Promise<VoiceDelivery> {
+    const text = input.trim();
+    if (disposed || !ai || !text || status.value?.state !== 'ready') return { status: 'not-sent' };
+    // A done event, or a new turn, may arrive while the host checks the original turn.
+    const position = events.length;
+    let id = active.value;
+    const starting = id === null;
+    let receipt: VoiceDelivery['status'];
+    try {
+      if (id === null) {
+        const request = prepareTurn(text);
+        id = request.id;
+        receipt = await tryVoiceStart(ai, request);
+      } else {
+        receipt = await tryVoiceSteer(ai, id, text);
+      }
+    } catch {
+      receipt = 'unknown';
+    }
+    if (receipt === 'accepted' && id && !disposed) {
+      events.splice(position, 0, { id, kind: 'human', text });
+      return { status: 'accepted', id };
+    }
+    if (starting && active.value === id) active.value = null;
+    return { status: receipt === 'accepted' ? 'unknown' : receipt };
   }
 
   function steer(input: string) {
@@ -100,5 +133,5 @@ export function createAiSession(ai: HostAi | null, deps: ToolDependencies) {
     for (const detach of cleanup) detach();
   }
 
-  return { status, items, busy, send, steer, stop, setModel, dispose };
+  return { status, items, busy, send, sendVoice, steer, stop, setModel, dispose };
 }

@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, expect, it, vi } from 'vite-plus/test';
 import { TOOLS } from '../ai/tools.ts';
 import { register } from './ai-bridge.ts';
-import type { AiEvent, HostBridge } from './api.ts';
+import { CHANNELS, type AiEvent, type HostBridge } from './api.ts';
 import type { HostContext } from './context.ts';
 import { createElectronHost } from './electron-client.ts';
 
@@ -99,7 +99,17 @@ async function setup(...serverArgs: string[]) {
       () => expect(events).toContainEqual(expect.objectContaining({ id, kind: 'done', status })),
       { timeout: 4000 },
     );
-  return { ai, events, ready, history, launch, library: realpathSync(library), waitForDone };
+  return {
+    ai,
+    client,
+    contents,
+    events,
+    ready,
+    history,
+    launch,
+    library: realpathSync(library),
+    waitForDone,
+  };
 }
 
 it('registers the music tools and continues in the same thread after a page tool result', async () => {
@@ -242,6 +252,104 @@ it('steers and interrupts the active turn', async () => {
     turnId: 'turn-1',
   });
 });
+
+it('declines a stale voice steer before writing even if the page still sees an active turn', async () => {
+  const { ai, client, contents, events, ready, history } = await setup();
+  await ready();
+  const delivered = contents.send;
+  const pending: AiEvent[] = [];
+  vi.spyOn(contents, 'send').mockImplementation((channel, payload) => {
+    const event = payload as AiEvent;
+    if (channel === CHANNELS.aiEvent && event.kind === 'done') {
+      pending.push(event);
+      return true;
+    }
+    return delivered(channel, payload);
+  });
+  ai.send({ id: 'old', context: '', text: 'Finish now.' });
+  await vi.waitFor(() => expect(pending).toHaveLength(1));
+  expect(events.some((event) => event.kind === 'done')).toBe(false);
+  expect(await client.invoke(CHANNELS.ai, 'steerVoice', 'old', 'Move the bass.')).toBe('not-sent');
+  expect((await history()).filter((entry) => entry.method === 'turn/steer')).toHaveLength(0);
+  delivered(CHANNELS.aiEvent, pending[0]);
+  expect(events.at(-1)).toMatchObject({ id: 'old', kind: 'done' });
+});
+
+it('acknowledges the running voice steer exactly once on the expected app-server turn', async () => {
+  const { ai, client, ready, history } = await setup();
+  await ready();
+  ai.send({ id: 'live', context: '', text: 'Wait for my cue.' });
+  expect(await client.invoke(CHANNELS.ai, 'steerVoice', 'live', 'Move the bass.')).toBe('accepted');
+  expect((await history()).filter((entry) => entry.method === 'turn/steer')).toMatchObject([
+    { params: { expectedTurnId: 'turn-1', input: [{ type: 'text', text: 'Move the bass.' }] } },
+  ]);
+});
+
+it('acknowledges a fresh spoken turn even when the app-server immediately completes it', async () => {
+  const { client, ready, history, waitForDone } = await setup();
+  await ready();
+  const id = crypto.randomUUID();
+  const answer = await client.invoke(CHANNELS.ai, 'sendVoice', {
+    id,
+    context: 'Selected bass.',
+    text: 'Move the bass.',
+  });
+  expect(answer).toBe('accepted');
+  await waitForDone(id, 'completed');
+  expect((await history()).filter((entry) => entry.method === 'turn/start')).toMatchObject([
+    { params: { input: [{ text: 'Selected bass.' }, { text: 'Move the bass.' }] } },
+  ]);
+});
+
+it('declines a fresh voice start while the host has another turn, without sending it', async () => {
+  const { client, ready, history } = await setup();
+  await ready();
+  const live = client.invoke(CHANNELS.ai, 'sendVoice', {
+    id: crypto.randomUUID(),
+    context: '',
+    text: 'Wait for my cue.',
+  });
+  const next = await client.invoke(CHANNELS.ai, 'sendVoice', {
+    id: crypto.randomUUID(),
+    context: '',
+    text: 'Move the bass.',
+  });
+  expect(next).toBe('not-sent');
+  expect(await live).toBe('accepted');
+  expect((await history()).filter((entry) => entry.method === 'turn/start')).toMatchObject([
+    { params: { input: [{ text: 'Wait for my cue.' }] } },
+  ]);
+});
+
+it.each(['sendVoice', 'steerVoice'])(
+  'keeps a written %s uncertain when the app-server reply is lost',
+  async (method) => {
+    const { ai, client, ready, history, launch, events } = await setup();
+    await ready();
+    const steer = method === 'steerVoice';
+    if (steer) {
+      ai.send({ id: 'live', context: '', text: 'Wait for my cue.' });
+      await vi.waitFor(() =>
+        expect(events).toContainEqual({ id: 'live', kind: 'message', text: 'Waiting.' }),
+      );
+    }
+    const child = launch.mock.results[0]!;
+    if (child.type !== 'return') throw new Error('The fake server did not start.');
+    child.value.stdout.pause();
+    const args = steer
+      ? ['live', 'Move the bass.']
+      : [{ id: crypto.randomUUID(), context: '', text: 'Move the bass.' }];
+    const result = client.invoke(CHANNELS.ai, method, ...args);
+    await vi.waitFor(async () =>
+      expect(
+        (await history()).filter((entry) => entry.method === (steer ? 'turn/steer' : 'turn/start')),
+      ).toHaveLength(1),
+    );
+    child.value.stdout.destroy();
+    child.value.kill();
+    expect(await result).toBe('unknown');
+  },
+);
 
 it('ends the active request once on child exit and accepts a new request after restart', async () => {
   const { ai, events, ready, launch, history, waitForDone } = await setup();
