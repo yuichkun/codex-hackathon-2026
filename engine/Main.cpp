@@ -116,9 +116,16 @@ struct PluginWindow final : DocumentWindow
     std::function<void()> onClosed;
 };
 
-struct Slot
+struct Slot final : AudioProcessorParameter::Listener
 {
     String id, uid, format;
+
+    // Parameters the plugin moved itself (its own window). Declared before `plugin`: they outlive it.
+    std::vector<String> paramIds;
+    std::unique_ptr<std::atomic<float>[]> movedValue;
+    std::unique_ptr<std::atomic<bool>[]> moved;
+    std::atomic<bool> anyMoved { false };
+
     std::unique_ptr<AudioPluginInstance> plugin;
     std::unique_ptr<PluginWindow> window; // after `plugin`: destroyed first
     std::atomic<bool> ready { false };
@@ -126,6 +133,18 @@ struct Slot
     AudioBuffer<float> buffer;
     std::map<String, int> paramIndex;
     std::map<String, float> lastParams;
+
+    void parameterValueChanged (int index, float value) override
+    {
+        if (moved != nullptr && isPositiveAndBelow (index, (int) paramIds.size()))
+        {
+            movedValue[(size_t) index] = value;
+            moved[(size_t) index] = true;
+            anyMoved = true;
+        }
+    }
+
+    void parameterGestureChanged (int, bool) override {}
 };
 
 //==============================================================================
@@ -186,7 +205,7 @@ struct TrackState
         active.reserve (128);
     }
 
-    struct Active { int pitch; double end; };
+    struct Active { int pitch; double start, end; };
     std::vector<Active> active;
     size_t notesHash = 0;
     Synthesiser synth;
@@ -383,10 +402,13 @@ public:
             const bool changed = state.notesHash != track.notesHash;
             state.notesHash = track.notesHash;
 
-            if (silence || changed)
-                release (state, 0);
             if (silence)
+            {
+                release (state, 0);
                 midi.addEvent (MidiMessage::controllerEvent (1, 64, 0), 0);
+            }
+            else if (changed)
+                keepWhatStays (state, track);
 
             for (int s = 0; s < numStretches; ++s)
             {
@@ -401,7 +423,7 @@ public:
                 for (auto note = first; note != track.notes.end() && note->start < st.to; ++note)
                 {
                     midi.addEvent (MidiMessage::noteOn (1, note->pitch, (uint8) jlimit (1, 127, note->velocity)), sampleOf (note->start));
-                    state.active.push_back ({ note->pitch, note->start + note->length });
+                    state.active.push_back ({ note->pitch, note->start, note->start + note->length });
                 }
 
                 for (size_t i = 0; i < state.active.size();)
@@ -514,6 +536,34 @@ public:
         for (const auto& note : state.active)
             midi.addEvent (MidiMessage::noteOff (1, note.pitch), sample);
         state.active.clear();
+    }
+
+    /** After a new plan: sounding notes the plan still has keep sounding (to their new end); the others stop. */
+    void keepWhatStays (TrackState& state, const Track& track)
+    {
+        for (size_t i = 0; i < state.active.size();)
+        {
+            auto& sounding = state.active[i];
+            auto note = std::lower_bound (track.notes.begin(), track.notes.end(), sounding.start,
+                                          [] (const Note& n, double tick) { return n.start < tick; });
+            bool stays = false;
+            for (; note != track.notes.end() && note->start == sounding.start; ++note)
+                if (note->pitch == sounding.pitch)
+                {
+                    sounding.end = note->start + note->length;
+                    stays = true;
+                    break;
+                }
+
+            if (stays)
+                ++i;
+            else
+            {
+                midi.addEvent (MidiMessage::noteOff (1, sounding.pitch), 0);
+                sounding = state.active.back();
+                state.active.pop_back();
+            }
+        }
     }
 
     /** Runs a plugin on `mix` (as an effect) or into it (as an instrument). */
@@ -741,6 +791,23 @@ public:
             }
         }
 
+        for (auto& [slotId, slot] : slots)
+            if (slot->ready && slot->anyMoved.exchange (false))
+            {
+                int sent = 0;
+                for (size_t i = 0; i < slot->paramIds.size() && sent < 64; ++i)
+                    if (slot->moved[i].exchange (false))
+                    {
+                        DynamicObject::Ptr event = new DynamicObject();
+                        event->setProperty ("ev", "paramChanged");
+                        event->setProperty ("slot", slotId);
+                        event->setProperty ("param", slot->paramIds[i]);
+                        event->setProperty ("value", slot->movedValue[i].load());
+                        send (event);
+                        ++sent;
+                    }
+            }
+
         // Plugins taken out of the plan are destroyed here, once the audio thread has let go of them.
         for (auto it = retired.begin(); it != retired.end();)
             it = (Time::getMillisecondCounter() - it->second > 500) ? retired.erase (it) : std::next (it);
@@ -832,7 +899,7 @@ public:
                     continue;
                 slot.lastParams[key] = value;
                 if (auto* parameter = slot.plugin->getParameters()[found->second])
-                    parameter->setValueNotifyingHost (value);
+                    parameter->setValue (value);
             }
     }
 
@@ -905,14 +972,31 @@ public:
                 for (auto* parameter : instance->getParameters())
                 {
                     auto* hosted = dynamic_cast<HostedAudioProcessorParameter*> (parameter);
-                    slot->paramIndex[hosted != nullptr ? hosted->getParameterID() : String (index)] = index;
+                    const auto paramId = hosted != nullptr ? hosted->getParameterID() : String (index);
+                    slot->paramIndex[paramId] = index;
+                    slot->paramIds.push_back (paramId);
                     ++index;
                 }
 
+                slot->movedValue = std::make_unique<std::atomic<float>[]> ((size_t) jmax (1, index));
+                slot->moved = std::make_unique<std::atomic<bool>[]> ((size_t) jmax (1, index));
+                for (int i = 0; i < index; ++i)
+                    slot->moved[(size_t) i] = false;
+
                 slot->plugin = std::move (instance);
                 applyParams (*slot, params);
+                for (auto* parameter : slot->plugin->getParameters())
+                    parameter->addListener (slot.get());
                 slot->ready = true;
                 pluginStatus (slot->id, "ready");
+
+                // Lines that move this plugin's parameters could not find them while it was loading.
+                // A copy: setPlan assigns to lastSource, and a juce::var must not be assigned to itself.
+                if (lastSource.isObject())
+                {
+                    const var again (lastSource);
+                    setPlan (again);
+                }
             });
 
         return slot;
@@ -944,6 +1028,7 @@ public:
         if (current != nullptr && (int) source["version"] < current->version)
             return;
 
+        lastSource = source;
         auto next = std::make_shared<Plan>();
         next->version = (int) source["version"];
         next->ppq = jmax (1.0, (double) source["ppq"]);
@@ -1274,6 +1359,7 @@ private:
     SpinLock planLock;
     std::shared_ptr<Plan> plan;    // read by the audio thread
     std::shared_ptr<Plan> current; // the same, for the message thread
+    var lastSource;                // the plan as it was sent
     std::map<String, std::shared_ptr<Slot>> slots;
     std::vector<std::pair<std::shared_ptr<Slot>, uint32>> retired;
     std::map<String, std::shared_ptr<TrackState>> states;
