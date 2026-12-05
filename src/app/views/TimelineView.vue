@@ -6,7 +6,8 @@ import type { Op, Transaction } from '../../core/ops.ts';
 import type { Loop, Project, Region, Session, Track } from '../../core/schema.ts';
 import { barTicks, beatTicks, formatPosition } from '../../core/time.ts';
 import RegionClip from './timeline/RegionClip.vue';
-import TrackStrip from './timeline/TrackStrip.vue';
+import AutomationTrack from './timeline/AutomationTrack.vue';
+import { lastAutomationTick } from './timeline/automation.ts';
 import { loopFromDrag, resizedRegionLength, snapBeat, timelineBars } from './timeline/geometry.ts';
 
 const props = defineProps<{ project: Project; session: Session }>();
@@ -22,7 +23,13 @@ const zoom = ref(32);
 const beat = computed(() => beatTicks(props.project.meter));
 const bar = computed(() => barTicks(props.project.meter));
 const scale = computed(() => zoom.value / beat.value);
-const bars = computed(() => timelineBars(props.project, props.session.playhead));
+const automationBars = computed(() => {
+  const lastTick = lastAutomationTick(props.project.tracks);
+  return lastTick > 0 ? Math.floor(lastTick / bar.value) + 1 : 0;
+});
+const bars = computed(() =>
+  Math.max(automationBars.value, timelineBars(props.project, props.session.playhead)),
+);
 const width = computed(() => bars.value * bar.value * scale.value);
 const scrollLeft = ref(0);
 const visibleWidth = ref(1024);
@@ -305,31 +312,25 @@ function finishDrag(event: PointerEvent) {
             </div>
           </div>
         </div>
-        <div
+        <AutomationTrack
           v-for="track in project.tracks"
           :key="track.id"
-          class="row track-row"
-          :data-timeline-row="track.id"
+          :track="track"
+          :pixels-per-tick="scale"
+          :width="width"
+          @transaction="emit('transaction', $event)"
+          @add-region="addRegion(track, $event)"
         >
-          <div class="gutter">
-            <TrackStrip :track="track" @transaction="emit('transaction', $event)" />
-          </div>
-          <div
-            class="lane"
-            :aria-label="track.name + ' regions'"
-            @dblclick.self="addRegion(track, $event)"
-          >
-            <RegionClip
-              v-for="region in track.regions"
-              :key="region.id"
-              :region="region"
-              :selected="session.selection.regions.includes(region.id)"
-              :pixels-per-tick="scale"
-              @begin="(event, mode) => beginRegion(event, mode, track, region)"
-              @select="selectRegion(region.id, track.id)"
-            />
-          </div>
-        </div>
+          <RegionClip
+            v-for="region in track.regions"
+            :key="region.id"
+            :region="region"
+            :selected="session.selection.regions.includes(region.id)"
+            :pixels-per-tick="scale"
+            @begin="(event, mode) => beginRegion(event, mode, track, region)"
+            @select="selectRegion(region.id, track.id)"
+          />
+        </AutomationTrack>
         <div class="time-overlay">
           <div class="playhead" :style="{ left: session.playhead * scale + 'px' }"></div>
         </div>
@@ -413,8 +414,7 @@ function finishDrag(event: PointerEvent) {
   letter-spacing: 0.08em;
 }
 .ruler,
-.loop-lane,
-.lane {
+.loop-lane {
   position: relative;
 }
 .ruler {
@@ -471,18 +471,6 @@ function finishDrag(event: PointerEvent) {
   left: calc(50% - 0.5px);
   width: 1px;
   background: var(--bg);
-}
-.track-row {
-  border-top: 1px solid var(--line);
-  min-height: 82px;
-}
-.lane {
-  background-image:
-    linear-gradient(to right, var(--line) 1px, transparent 1px),
-    linear-gradient(to right, color-mix(in srgb, var(--line) 50%, transparent) 1px, transparent 1px);
-  background-size:
-    var(--bar-width) 100%,
-    var(--beat-width) 100%;
 }
 .time-overlay {
   position: absolute;
