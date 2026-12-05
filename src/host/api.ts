@@ -14,10 +14,30 @@ export interface HostApi {
   readonly kind: 'electron' | 'browser';
   /** The native engine, or null when this host has none: the page then uses the stand-in engine. */
   readonly engine: EngineConnection | null;
+  readonly samples: HostSamples | null;
   readonly storage: HostStorage;
   readonly skills: HostSkills;
   /** null when this host has no AI. */
   readonly ai: HostAi | null;
+}
+
+/** An entry in the approved library. The path is relative to samples/ and only for display. */
+export interface SampleInfo {
+  id: string;
+  name: string;
+  path: string;
+  seconds: number;
+  bpm?: number;
+  key?: string;
+  kind?: string;
+  tags: string[];
+}
+
+export interface HostSamples {
+  list(): Promise<SampleInfo[]>;
+  /** Read an audio entry previously returned by list(), using its opaque identifier. */
+  bytes(id: string): Promise<Uint8Array>;
+  onChange(listener: () => void): () => void;
 }
 
 /** Projects are folders in the library: <library>/projects/<name>/project.json and its audio/. */
@@ -107,6 +127,9 @@ export interface HostBridge {
  * side: engine-process.ts, storage.ts, skills-build.ts, ai-bridge.ts.
  */
 export const CHANNELS = {
+  /** page → host: list() or bytes(id); host → page: the catalogue has changed. */
+  samples: 'samples',
+  samplesChanged: 'samples:changed',
   /** page → host, send: one EngineCommand. */
   engineCommand: 'engine:command',
   /** host → page: one EngineEvent. */
