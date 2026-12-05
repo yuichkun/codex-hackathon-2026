@@ -98,9 +98,35 @@ function applyDemoOp(project: Project, op: Op) {
 }
 
 const initial = structuredClone(demoProject);
-// Add an audio example so all three clip styles are visible in the same demo.
 const bar = barTicks(initial.meter);
-initial.tracks[0]!.regions.push({
+const keys = initial.tracks[0]!;
+const slot = nextId(initial, 's');
+keys.effects.push({
+  id: slot,
+  plugin: { format: 'VST3', uid: 'demo-filter', name: 'Demo Filter' },
+  params: { cutoff: 0.2 },
+  bypass: false,
+});
+keys.lines.push(
+  {
+    target: { kind: 'param', slot, param: 'cutoff' },
+    points: [
+      { at: 0, value: 0.2 },
+      { at: bar * 2, value: 0.85 },
+      { at: bar * 4, value: 0.4 },
+    ],
+  },
+  {
+    target: { kind: 'controller', controller: 64 },
+    points: [
+      { at: 0, value: 0, shape: 'step' },
+      { at: bar, value: 127, shape: 'step' },
+      { at: bar * 3, value: 0 },
+    ],
+  },
+);
+// Add an audio example so all three clip styles are visible in the same demo.
+keys.regions.push({
   id: nextId(initial, 'r'),
   name: 'Room tone',
   kind: 'audio',
@@ -160,7 +186,7 @@ createApp({
     h(
       'p',
       { class: 'guide' },
-      'Double-click an empty lane to add a region. Drag a region to move it, drag its right edge to resize it, or select it and press Delete.',
+      'Double-click an empty lane to add a region. Drag a region to move it, drag its right edge to resize it, or select it and press Delete. Open automation on Keys to edit the volume, filter cutoff or sustain pedal.',
     ),
     h('section', { 'aria-label': 'Transaction inspector' }, [
       h('div', { class: 'inspector-heading' }, [

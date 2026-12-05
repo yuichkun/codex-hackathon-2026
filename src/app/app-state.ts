@@ -17,6 +17,7 @@ import type { EngineCommand, EngineConnection, EngineEvent } from '../engine/pro
 import type { HostApi } from '../host/api.ts';
 import { attachSkills } from '../skills/attach.ts';
 import { createSkillRuntime } from '../skills/runtime.ts';
+import { createPluginControls } from './plugins.ts';
 import { createRecording } from './record.ts';
 
 export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine) {
@@ -95,6 +96,7 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
   });
 
   let engine = host.engine ?? makeFakeEngine();
+  const plugins = createPluginControls(store, () => engine, showError);
   let unsubscribeEngine: (() => void) | undefined;
   let startupTimer: ReturnType<typeof setTimeout> | undefined;
   let errorTimer: ReturnType<typeof setTimeout> | undefined;
@@ -123,6 +125,7 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
     const target = engine;
     const snapshot = store.project;
     const plan = compilePlan(snapshot, { version: ++version });
+    plugins.restoreParamDefaults(plan);
     try {
       const audio = plan.tracks.flatMap((track) => track.audio);
       if (audio.length) {
@@ -167,6 +170,7 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
     const target = engine;
     function onEvent(event: EngineEvent) {
       if (disposed || engine !== target) return;
+      plugins.onEvent(event);
       if (event.ev === 'ready') {
         clearTimeout(startupTimer);
         if (engineKind.value === null) {
@@ -407,7 +411,9 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
     // Preserve shortcut order even when two writes overlap on disk.
     const snapshot = store.project;
     const folder = projectFolder ?? snapshot.name;
-    saving = saving.then(() => host.storage.saveProject(folder, snapshot)).catch(showError);
+    saving = saving
+      .then(async () => host.storage.saveProject(folder, await plugins.capture(snapshot)))
+      .catch(showError);
     return saving;
   }
 
@@ -429,6 +435,7 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
 
   return {
     store,
+    plugins,
     project,
     session,
     history,

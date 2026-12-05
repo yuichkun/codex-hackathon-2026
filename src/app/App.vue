@@ -1,10 +1,13 @@
 <!-- Hosts the arrangement, transport, skill controls and note editor for the current project. -->
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { PPQ } from '../core/schema.ts';
+import type { PluginInfo } from '../engine/protocol.ts';
 import { getHost } from '../host/index.ts';
 import { createAppState } from './app-state.ts';
 import PianoRollView from './views/PianoRollView.vue';
+import PluginParams from './views/PluginParams.vue';
+import PluginPicker from './views/PluginPicker.vue';
 import SkillBrowser from './views/SkillBrowser.vue';
 import SkillPanel from './views/SkillPanel.vue';
 import TimelineView from './views/TimelineView.vue';
@@ -21,6 +24,51 @@ const { scoreParts, scoreRegions } = state;
 const editorViews = ['Piano roll', 'Notation'] as const;
 const editorView = ref<(typeof editorViews)[number]>('Piano roll');
 const NotationView = defineAsyncComponent(() => import('./views/NotationView.vue'));
+
+const { plugins } = state;
+const { catalog, statuses, params } = plugins;
+const rackOpen = ref(false);
+const scanning = ref(false);
+const selectedSlot = ref<string>();
+const pluginTrack = computed(
+  () =>
+    project.value.tracks.find((track) => track.id === session.value.selection.tracks[0]) ??
+    project.value.tracks[0],
+);
+const pluginSlot = computed(() => {
+  const track = pluginTrack.value;
+  if (!track) return;
+  return (
+    [track.instrument, ...track.effects].find((slot) => slot && slot.id === selectedSlot.value) ??
+    track.instrument ??
+    track.effects[0]
+  );
+});
+
+async function scanPlugins(rescan = false) {
+  if (scanning.value) return;
+  scanning.value = true;
+  try {
+    await plugins.list(rescan);
+  } finally {
+    scanning.value = false;
+  }
+}
+
+watch([rackOpen, engineKind], ([open, engine]) => {
+  if (open && engine && catalog.value === null) void scanPlugins();
+});
+
+function selectPluginTrack(id: string) {
+  state.setSession({
+    focusedRegion: null,
+    selection: { ...session.value.selection, tracks: [id], regions: [], notes: [] },
+  });
+}
+
+function insertPlugin(info: PluginInfo) {
+  if (pluginTrack.value) selectedSlot.value = plugins.insert(pluginTrack.value.id, info);
+}
 
 function onKeyDown(event: KeyboardEvent) {
   if (event.defaultPrevented || event.isComposing || event.altKey) return;
@@ -175,6 +223,43 @@ onBeforeUnmount(() => {
         :session="session"
         :regions="scoreRegions"
       />
+      <details
+        v-if="pluginTrack"
+        class="plugins"
+        @toggle="rackOpen = ($event.currentTarget as HTMLDetailsElement).open"
+        @keydown.space.stop
+      >
+        <summary>Track plugins</summary>
+        <PluginPicker
+          :track="pluginTrack"
+          :tracks="project.tracks"
+          :plugins="catalog"
+          :statuses="statuses"
+          :selected-slot="pluginSlot?.id ?? null"
+          :engine-kind="engineKind"
+          :loading="scanning"
+          @track="selectPluginTrack"
+          @insert="insertPlugin"
+          @select="selectedSlot = $event"
+          @open="plugins.open"
+          @remove="plugins.remove(pluginTrack.id, $event)"
+          @refresh="scanPlugins(true)"
+        />
+        <PluginParams
+          v-if="
+            pluginSlot && engineKind === 'native' && statuses[pluginSlot.id]?.status === 'ready'
+          "
+          :key="pluginSlot.id"
+          :slot="pluginSlot"
+          :params="params[pluginSlot.id] ?? []"
+          :loading="!params[pluginSlot.id]"
+          @change="
+            (param, value, gesture) =>
+              plugins.setParam(pluginTrack!.id, pluginSlot!.id, param, value, gesture)
+          "
+          @line="(param, value) => plugins.makeLine(pluginTrack!.id, pluginSlot!.id, param, value)"
+        />
+      </details>
     </main>
     <p v-if="error" role="alert" class="error">{{ error }}</p>
   </div>
@@ -248,6 +333,14 @@ main > * {
   background: var(--bg);
   border: 1px solid var(--line);
   border-radius: var(--radius);
+}
+.plugins summary {
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg);
+  cursor: pointer;
+  font-weight: 600;
 }
 .record-settings,
 .record-settings label {
