@@ -223,7 +223,11 @@ else {
     await sleep(500);
     const before = (await request({ cmd: 'getParams', slot: 's1' })).params.find((p) => p.id === '1');
     const result = await request({ cmd: 'render', start: 0, length: Q * 4, file: `${dir}/verify-plugin.wav` });
+    // The engine applies lines at the playhead, stopped or not: read the value with the playhead at the line's end.
+    send({ cmd: 'seek', ticks: Q * 4 });
+    await sleep(200);
     const after = (await request({ cmd: 'getParams', slot: 's1' })).params.find((p) => p.id === '1');
+    send({ cmd: 'seek', ticks: 0 });
     check('plugin sounds', result.peakDb > -60, `peak ${result.peakDb.toFixed(1)} dB`);
     check('line moves a plugin parameter', Math.abs(after.value - 0.9) < 0.02, `"${after.name}" ${before.value.toFixed(3)} → ${after.value.toFixed(3)} (line ends at 0.9)`);
 
