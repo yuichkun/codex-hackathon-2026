@@ -107,8 +107,11 @@ function begin(event: PointerEvent, mode: 'move' | 'resize') {
   border: 1px solid color-mix(in srgb, var(--ink) 50%, var(--bg));
   border-left: 3px solid var(--ink);
   border-radius: var(--radius);
-  background: color-mix(in srgb, var(--ink) 9%, var(--bg));
-  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) var(--clip-fill, 9%), var(--bg));
+  color: var(--clip-text, var(--ink));
+  font-family: var(--font);
+  letter-spacing: normal;
+  text-transform: none;
   cursor: grab;
   text-align: left;
   touch-action: none;

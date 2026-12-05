@@ -229,7 +229,7 @@ function finishDrag(event: PointerEvent) {
 <template>
   <section class="timeline" aria-label="Timeline">
     <header class="toolbar">
-      <h2>Arrangement</h2>
+      <h2 class="own-heading">Arrangement</h2>
       <button type="button" @click="edit('Add track', [{ op: 'addTrack' }])">+ Track</button>
       <label class="zoom"
         >Zoom
@@ -365,8 +365,6 @@ function finishDrag(event: PointerEvent) {
 .toolbar h2 {
   font-size: 16px;
   margin: 0;
-  font-weight: 650;
-  letter-spacing: -0.02em;
 }
 .toolbar button {
   font-size: 12px;

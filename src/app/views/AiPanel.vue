@@ -65,7 +65,7 @@ function onEnter(event: KeyboardEvent) {
 <template>
   <section class="ai-panel" aria-label="Studio assistant">
     <header class="panel-header">
-      <h2>Studio assistant</h2>
+      <h2 class="own-heading">Studio assistant</h2>
       <span class="status" :class="{ working: busy && ready }" role="status">
         {{ statusText }}
       </span>
@@ -171,8 +171,6 @@ p {
 }
 h2 {
   font-size: 16px;
-  font-weight: 650;
-  letter-spacing: -0.025em;
 }
 .status,
 .tool-result span,

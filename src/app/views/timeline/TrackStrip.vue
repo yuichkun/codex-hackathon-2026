@@ -115,6 +115,8 @@ function setVolume(event: Event) {
   text-align: left;
   font: inherit;
   font-weight: 650;
+  letter-spacing: normal;
+  text-transform: none;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
