@@ -9,6 +9,7 @@ import {
   type Project,
   type Selection,
 } from './schema.ts';
+import { surroundingNotes } from './surroundings.ts';
 
 function noteRegion(project: Project, id: string): NoteRegion | undefined {
   for (const track of project.tracks) {
@@ -52,6 +53,8 @@ function updateSkillHistory(
   const previous = noteRegion(current, regionId);
   const output = noteRegion(result, regionId);
   if (!previous || previous.source.kind !== 'skill' || !output) return position;
+  const track = current.tracks.find((candidate) => candidate.regions.includes(previous))!;
+  const surroundings = JSON.stringify(surroundingNotes(current, track.id, previous));
   const matchesInputs = matchSkillInputs(current, previous);
   const previousInputs = generatedInputs.get(previous.notes)?.get(previous.controllers);
   const inputsAlreadyRendered = previousInputs
@@ -76,11 +79,18 @@ function updateSkillHistory(
       region.controllers !== previous.controllers
     )
       return false;
+    // A surrounding edit owns the new output. Unrelated edits still share its exact note IDs.
+    const sameTrack = snapshot.tracks.find((candidate) => candidate.id === track.id);
+    if (
+      !sameTrack?.regions.includes(region) ||
+      JSON.stringify(surroundingNotes(snapshot, track.id, region)) !== surroundings
+    )
+      return false;
     const replacement = { ...region, notes: output.notes, controllers: output.controllers };
     snapshots[index] = {
       ...snapshot,
       tracks: snapshot.tracks.map((track) =>
-        track.regions.includes(region)
+        track === sameTrack
           ? {
               ...track,
               regions: track.regions.map((item) => (item === region ? replacement : item)),
