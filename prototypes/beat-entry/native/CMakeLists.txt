@@ -14,6 +14,9 @@ juce_add_binary_data(BeatEntryPage SOURCES
     ../calibration-data.js
     ../calibration.js
     ../calibration.css
+    ../sequence-generator.js
+    ../sequence-input.js
+    ../sequence-input.css
     ../rhythm.js
     ../performances.js
     ../groove-examples.js

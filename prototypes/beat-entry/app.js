@@ -12,8 +12,8 @@
   const regions = new Map();
   const undoStack = [];
   const editor = document.querySelector('dialog');
-  const sketch = editor.querySelector('.editor-panes');
-  const palette = editor.querySelector('.color-palette');
+  const panes = editor.querySelector('.editor-panes');
+  editor.querySelector('.color-palette').hidden = true;
   const editButton = editor.querySelector('.edit-toggle');
   const confirm = editor.querySelector('.confirm');
   const songPlay = document.querySelector('.song-play');
@@ -22,14 +22,11 @@
   const rhythm = window.beatRhythm;
   let activeSlot = null;
   let editMode = false;
-  let redraw = null;
 
-  const brush = setupBrush(palette, editor.querySelector('.image-pane'), sketchChanged, () => {
-    const region = current();
-    const length = region.marks.length;
-    remember(activeSlot, () => { region.marks.length = length; });
-  });
-  const pad = setupDirectionPad(editor.querySelector('.direction-pane'), directionChanged, () => {
+  const sequence = window.setupSequenceInput(editor.querySelector('.image-pane'), { onToggle: toggleInput });
+  const directionPane = editor.querySelector('.direction-pane');
+  directionPane.dataset.sequenceDirection = 'true';
+  const pad = setupDirectionPad(directionPane, directionChanged, () => {
     const region = current();
     const { direction, candidates } = region;
     remember(activeSlot, () => {
@@ -51,7 +48,7 @@
   const pendingFiles = new Map();
 
   function libraryChanged() {
-    if (editor.open && !editMode && current() && sketchIsConfirmed(current())) updateCandidates();
+    if (editor.open && !editMode && current()) updateCandidates();
   }
 
   function resetImportNotice() {
@@ -133,8 +130,8 @@
     transport,
     createRegion(slot) {
       remember(slot, () => regions.delete(slot));
-      return { bars: 1, marks: [], direction: { density: 0.5, tension: 0.5 },
-        events: [], confirmed: null, mapping: {}, candidates: [], chosen: null, applied: false, paintSeed: 0 };
+      return { bars: 1, inputEvents: [], direction: { density: 0.5, tension: 0.5 },
+        events: [], confirmed: null, candidates: [], chosen: null, applied: false, paintSeed: 0 };
     },
     openRegion,
     onLengthChange(slot, length) {
@@ -189,16 +186,12 @@
     refreshSong();
 
     if (editor.open && activeSlot === slot) {
-      if (redraw !== null) cancelAnimationFrame(redraw);
-      redraw = null;
       if (!region) {
-        brush.close();
         pad.close();
         editor.close();
       } else {
-        brush.open(region);
         pad.open(region);
-        setMode(editMode && region.applied);
+        setMode(editMode && region.applied, true);
       }
     } else if (!editor.open && focusSlot !== undefined) {
       timeline.focusSlot(focusSlot, focusControl);
@@ -206,35 +199,43 @@
   }
 
   function current() { return regions.get(activeSlot); }
-  function sketchIsConfirmed(region) { return region.confirmed?.marks.length === region.marks.length; }
 
   function refreshConfirm() {
     const region = current();
     const saved = region.confirmed;
-    const clean = sketchIsConfirmed(region) && saved.direction.density === region.direction.density
-      && saved.direction.tension === region.direction.tension;
-    confirm.disabled = !region.marks.length || clean;
+    const clean = !!saved && sameBar(region.inputEvents, saved.inputEvents)
+      && saved.direction.density === region.direction.density && saved.direction.tension === region.direction.tension;
+    confirm.disabled = !region.inputEvents.length || clean;
     confirm.classList.toggle('confirmed', clean);
     confirm.setAttribute('aria-label', clean ? '決定済み' : '決定');
   }
 
-  function sketchChanged() {
+  function toggleInput(step, note) {
+    const region = current();
+    if (!editor.open || editMode || !region) return;
+    rememberFields(activeSlot, 'inputEvents', 'candidates');
+    const entered = region.inputEvents.some(hit => hit.step === step && hit.note === note);
+    region.inputEvents = entered
+      ? region.inputEvents.filter(hit => hit.step !== step || hit.note !== note)
+      : [...region.inputEvents, { step, note, velocity: 96 }].sort((a, b) => a.step - b.step || a.note - b.note);
+    sequence.show(region.inputEvents);
     refreshConfirm();
-    previews.hide();
+    updateCandidates();
   }
 
   function directionChanged() {
     refreshConfirm();
-    if (redraw !== null || !sketchIsConfirmed(current())) return;
-    redraw = requestAnimationFrame(() => {
-      redraw = null;
-      if (editor.open && !editMode && current() && sketchIsConfirmed(current())) updateCandidates();
-    });
+    updateCandidates();
   }
 
   function updateCandidates() {
     const region = current();
-    region.candidates = rhythm.generate(region.confirmed.marks, region.direction, region.mapping);
+    region.candidates = region.inputEvents.length ? window.beatSequence.generate(region.inputEvents, region.direction) : [];
+    showCandidates(region);
+  }
+
+  function showCandidates(region) {
+    if (!region.candidates.length) return previews.hide();
     const chosen = region.chosen;
     const choiceMatches = chosen !== null && sameBar(region.events, region.candidates[chosen]);
     previews.show(region.candidates, choiceMatches ? chosen : null);
@@ -254,15 +255,13 @@
     if (!region || !editor.open || confirm.disabled) return;
     // Unlock from the gesture before notifying synchronous MIDI consumers.
     window.beatDrums.enableAudio().catch(error => console.warn('Drum audio unavailable', error));
-    rememberFields(activeSlot, 'confirmed', 'mapping', 'candidates');
+    rememberFields(activeSlot, 'confirmed');
     region.confirmed = Object.freeze({
       slot: activeSlot,
-      marks: Object.freeze(region.marks.map(mark => Object.freeze({ ...mark }))),
+      inputEvents: Object.freeze(region.inputEvents.map(hit => Object.freeze({ ...hit }))),
       direction: Object.freeze({ ...region.direction })
     });
-    region.mapping = rhythm.infer(region.confirmed.marks);
     refreshConfirm();
-    updateCandidates();
     editor.dispatchEvent(new CustomEvent('beat-entry:confirm', { bubbles: true, detail: region.confirmed }));
   });
 
@@ -308,22 +307,23 @@
     return finishNoteEdit(region);
   }
 
-  function setMode(editing) {
+  function setMode(editing, restoreCandidates = false) {
     const region = current();
     editMode = editing;
     importButton.title = editing ? 'フィルの実演MIDIを読み込む' : 'ビートの実演MIDIを読み込む';
     importButton.setAttribute('aria-label', importButton.title);
     editButton.hidden = !region.applied;
     editButton.setAttribute('aria-pressed', String(editing));
-    sketch.hidden = palette.hidden = confirm.hidden = editing;
+    panes.hidden = confirm.hidden = editing;
     if (editing) {
       previews.hide();
       edit.show(region);
     } else {
       edit.hide();
+      sequence.show(region.inputEvents);
       refreshConfirm();
-      if (sketchIsConfirmed(region)) updateCandidates();
-      else previews.hide();
+      if (restoreCandidates) showCandidates(region);
+      else updateCandidates();
     }
   }
 
@@ -333,7 +333,6 @@
     activeSlot = slot;
     const region = current();
     editor.showModal();
-    brush.open(region);
     pad.open(region);
     setMode(false);
   }
@@ -343,9 +342,6 @@
   editor.addEventListener('close', () => {
     // The browser queues close. Another region may already be open when it arrives.
     if (editor.open || activeSlot === null) return;
-    if (redraw !== null) cancelAnimationFrame(redraw);
-    redraw = null;
-    brush.close();
     pad.close();
     previews.hide();
     edit.hide();

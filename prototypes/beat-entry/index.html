@@ -159,6 +159,7 @@
     <link rel="stylesheet" href="./candidates.css">
     <link rel="stylesheet" href="./inpaint.css">
     <link rel="stylesheet" href="./calibration.css">
+    <link rel="stylesheet" href="./sequence-input.css">
     <script defer src="./audio/drums.js"></script>
     <script defer src="./audio/midi-input.js"></script>
     <script defer src="./performances.js"></script>
@@ -170,6 +171,8 @@
     <script defer src="./inpaint.js"></script>
     <script defer src="./calibration-data.js"></script>
     <script defer src="./calibration.js"></script>
+    <script defer src="./sequence-generator.js"></script>
+    <script defer src="./sequence-input.js"></script>
     <script defer src="./app.js"></script>
   </head>
   <body>
@@ -404,8 +407,11 @@
           area.style.setProperty("--puck-y", y + "%");
           guide.setAttribute("x2", x);
           guide.setAttribute("y2", y);
+          const sequence = pane.dataset.sequenceDirection === "true";
+          const horizontal = sequence ? "複雑度" : "密度";
+          const vertical = sequence ? "アグレッシブさ" : "テンション";
           pad.setAttribute("aria-label",
-            `密度 ${Math.round(x)}%、テンション ${Math.round(tension * 100)}%。左右で密度、上下でテンションを調整`);
+            `${horizontal} ${Math.round(x)}%、${vertical} ${Math.round(tension * 100)}%。左右で${horizontal}、上下で${vertical}を調整`);
         }
 
         function update(density, tension) {
