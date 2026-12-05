@@ -1,10 +1,14 @@
 <!-- Hosts the arrangement, transport, skill controls and note editor for the current project. -->
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { PPQ } from '../core/schema.ts';
+import type { PluginInfo } from '../engine/protocol.ts';
 import { getHost } from '../host/index.ts';
 import { createAppState } from './app-state.ts';
 import AiPanel from './views/AiPanel.vue';
 import PianoRollView from './views/PianoRollView.vue';
+import PluginParams from './views/PluginParams.vue';
+import PluginPicker from './views/PluginPicker.vue';
 import SkillBrowser from './views/SkillBrowser.vue';
 import SkillPanel from './views/SkillPanel.vue';
 import TimelineView from './views/TimelineView.vue';
@@ -35,10 +39,56 @@ watch(
   { flush: 'sync' },
 );
 
+const { recordGrid } = state;
 const { skills, focusedSkill, focusedSkillStatus, skillPanelEvents } = state;
 const selectedTrack = computed(() =>
   project.value.tracks.find((track) => track.id === session.value.selection.tracks[0]),
 );
+
+const { plugins } = state;
+const { catalog, statuses, params } = plugins;
+const rackOpen = ref(false);
+const scanning = ref(false);
+const selectedSlot = ref<string>();
+const pluginTrack = computed(
+  () =>
+    project.value.tracks.find((track) => track.id === session.value.selection.tracks[0]) ??
+    project.value.tracks[0],
+);
+const pluginSlot = computed(() => {
+  const track = pluginTrack.value;
+  if (!track) return;
+  return (
+    [track.instrument, ...track.effects].find((slot) => slot && slot.id === selectedSlot.value) ??
+    track.instrument ??
+    track.effects[0]
+  );
+});
+
+async function scanPlugins(rescan = false) {
+  if (scanning.value) return;
+  scanning.value = true;
+  try {
+    await plugins.list(rescan);
+  } finally {
+    scanning.value = false;
+  }
+}
+
+watch([rackOpen, engineKind], ([open, engine]) => {
+  if (open && engine && catalog.value === null) void scanPlugins();
+});
+
+function selectPluginTrack(id: string) {
+  state.setSession({
+    focusedRegion: null,
+    selection: { ...session.value.selection, tracks: [id], regions: [], notes: [] },
+  });
+}
+
+function insertPlugin(info: PluginInfo) {
+  if (pluginTrack.value) selectedSlot.value = plugins.insert(pluginTrack.value.id, info);
+}
 
 function onKeyDown(event: KeyboardEvent) {
   if (event.defaultPrevented || event.isComposing || event.altKey) return;
@@ -70,7 +120,7 @@ function onKeyDown(event: KeyboardEvent) {
   } else if (!command && !event.shiftKey && key === ' ') {
     event.preventDefault();
     if (event.repeat) return;
-    if (session.value.playing) state.stop();
+    if (session.value.playing || session.value.recording) state.stop();
     else state.play();
   }
 }
@@ -104,6 +154,30 @@ onBeforeUnmount(() => {
       />
     </header>
     <main ref="editor">
+      <div class="record-settings" role="group" aria-label="MIDI recording">
+        <label>
+          MIDI recording track
+          <select
+            :value="session.armedTrack ?? ''"
+            :disabled="session.recording"
+            @change="state.selectRecordTrack(($event.target as HTMLSelectElement).value)"
+          >
+            <option disabled value="">Select track</option>
+            <option v-for="track in project.tracks" :key="track.id" :value="track.id">
+              {{ track.name }}
+            </option>
+          </select>
+        </label>
+        <label>
+          Record snap
+          <select v-model="recordGrid" :disabled="session.recording">
+            <option :value="PPQ">1/4</option>
+            <option :value="PPQ / 2">1/8</option>
+            <option :value="PPQ / 4">1/16</option>
+            <option :value="PPQ / 3">1/8 triplet</option>
+          </select>
+        </label>
+      </div>
       <TimelineView
         :project="project"
         :session="session"
@@ -134,6 +208,43 @@ onBeforeUnmount(() => {
         @audition="state.audition"
       />
       <p v-else class="empty-editor">Select a note region to open the piano roll.</p>
+      <details
+        v-if="pluginTrack"
+        class="plugins"
+        @toggle="rackOpen = ($event.currentTarget as HTMLDetailsElement).open"
+        @keydown.space.stop
+      >
+        <summary>Track plugins</summary>
+        <PluginPicker
+          :track="pluginTrack"
+          :tracks="project.tracks"
+          :plugins="catalog"
+          :statuses="statuses"
+          :selected-slot="pluginSlot?.id ?? null"
+          :engine-kind="engineKind"
+          :loading="scanning"
+          @track="selectPluginTrack"
+          @insert="insertPlugin"
+          @select="selectedSlot = $event"
+          @open="plugins.open"
+          @remove="plugins.remove(pluginTrack.id, $event)"
+          @refresh="scanPlugins(true)"
+        />
+        <PluginParams
+          v-if="
+            pluginSlot && engineKind === 'native' && statuses[pluginSlot.id]?.status === 'ready'
+          "
+          :key="pluginSlot.id"
+          :slot="pluginSlot"
+          :params="params[pluginSlot.id] ?? []"
+          :loading="!params[pluginSlot.id]"
+          @change="
+            (param, value, gesture) =>
+              plugins.setParam(pluginTrack!.id, pluginSlot!.id, param, value, gesture)
+          "
+          @line="(param, value) => plugins.makeLine(pluginTrack!.id, pluginSlot!.id, param, value)"
+        />
+      </details>
     </main>
     <aside class="assistant">
       <AiPanel
@@ -198,6 +309,24 @@ main > * {
   border: 1px solid var(--line);
   border-radius: var(--radius);
   overflow: hidden;
+}
+.plugins summary {
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg);
+  cursor: pointer;
+  font-weight: 600;
+}
+.record-settings,
+.record-settings label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.record-settings {
+  gap: 6px 16px;
 }
 .empty-editor {
   margin: 0;
