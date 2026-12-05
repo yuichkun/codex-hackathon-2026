@@ -5,13 +5,14 @@ import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { demoProject } from '../core/fixtures.ts';
+import { Samples } from '../engine/fake/render.ts';
 import { CHANNELS } from './api.ts';
 import type { HostContext } from './context.ts';
 import { createElectronHost } from './electron-client.ts';
 import { createStorage, register } from './storage.ts';
 
 // A quarter second of mono PCM with an odd-sized, padded chunk before the sound data.
-function wave(): Buffer {
+function wave(sample = 0): Buffer {
   const sampleRate = 8000;
   const dataSize = (sampleRate / 4) * 2;
   const bytes = Buffer.alloc(54 + dataSize);
@@ -29,7 +30,24 @@ function wave(): Buffer {
   bytes.writeUInt32LE(1, 40);
   bytes.write('data', 46);
   bytes.writeUInt32LE(dataSize, 50);
+  bytes.writeInt16LE(sample, 54);
   return bytes;
+}
+
+function electronPage(root: string, library: string) {
+  const handle = vi.fn<HostContext['ipcMain']['handle']>();
+  register({ ipcMain: { handle }, paths: { repo: root, library } });
+  expect(handle).toHaveBeenCalledTimes(1);
+  const [registeredChannel, dispatch] = handle.mock.calls[0]!;
+  expect(registeredChannel).toBe(CHANNELS.storage);
+  return createElectronHost({
+    async invoke(channel, ...args) {
+      expect(channel).toBe(registeredChannel);
+      return dispatch({} as Parameters<typeof dispatch>[0], ...structuredClone(args));
+    },
+    send: vi.fn(),
+    on: () => () => {},
+  }).storage;
 }
 
 describe('project storage', () => {
@@ -44,6 +62,7 @@ describe('project storage', () => {
   });
 
   afterEach(async () => {
+    vi.unstubAllGlobals();
     await rm(root, { recursive: true, force: true });
   });
 
@@ -119,28 +138,76 @@ describe('project storage', () => {
   });
 
   it('serves the Electron page through the registered storage channel', async () => {
-    const handle = vi.fn<HostContext['ipcMain']['handle']>();
-    register({
-      ipcMain: { handle },
-      paths: { repo: root, library },
-    });
-    expect(handle).toHaveBeenCalledTimes(1);
-    const [registeredChannel, dispatch] = handle.mock.calls[0]!;
-    expect(registeredChannel).toBe(CHANNELS.storage);
-    const page = createElectronHost({
-      async invoke(channel, ...args) {
-        expect(channel).toBe(registeredChannel);
-        return dispatch({} as Parameters<typeof dispatch>[0], ...structuredClone(args));
-      },
-      send: vi.fn(),
-      on: () => () => {},
-    }).storage;
-
+    const page = electronPage(root, library);
     await page.saveProject('Session', demoProject);
     expect(await page.listProjects()).toMatchObject([{ name: 'Session' }]);
     expect(await page.loadProject('Session')).toEqual(demoProject);
     const ref = await page.importAudio('Session', { name: 'take.wav', bytes: wave() });
     expect(ref.durationSec).toBeCloseTo(0.25);
     expect(await readFile(await page.pathOf('Session', ref.file))).toEqual(wave());
+  });
+
+  it('matches each native path to its imported bytes for fake playback', async () => {
+    const page = electronPage(root, library);
+    const fetchAudio = vi.fn();
+    vi.stubGlobal('fetch', fetchAudio);
+    const decoded: Buffer[] = [];
+    const decodeAudioData = vi.fn(async (bytes: ArrayBuffer) => {
+      // Web Audio takes ownership of the input buffer.
+      decoded.push(Buffer.from(structuredClone(bytes, { transfer: [bytes] })));
+      return { duration: 0.25 } as AudioBuffer;
+    });
+    const context = { sampleRate: 8000, decodeAudioData };
+    const cache = new Samples(context);
+    const projects = ['First', 'First', 'Second'];
+    const paths = await Promise.all(
+      projects.map(async (project, index) => {
+        const bytes = wave(index + 1);
+        const importing = page.importAudio(project, { name: 'take.wav', bytes });
+        bytes.fill(0);
+        const ref = await importing;
+        const file = await page.pathOf(project, ref.file);
+        expect(isAbsolute(file)).toBe(true);
+        expect(await readFile(file)).toEqual(wave(index + 1));
+        return file;
+      }),
+    );
+    expect(new Set(paths).size).toBe(3);
+    for (const path of paths) await cache.load(path);
+    // A second decoder must still receive intact bytes after the first one detached its input.
+    await new Samples(context).load(paths[0]!);
+    expect(decoded).toEqual([wave(1), wave(2), wave(3), wave(1)]);
+    expect(fetchAudio).not.toHaveBeenCalled();
+  });
+
+  it('reopens a native file while reporting missing renderer bytes without a fetch', async () => {
+    const ref = await storage.importAudio('Saved', { name: 'take.wav', bytes: wave() });
+    const project = structuredClone(demoProject);
+    project.tracks[0]!.regions.push({
+      id: 'recorded-take',
+      kind: 'audio',
+      start: 0,
+      length: 960,
+      mute: false,
+      source: { kind: 'manual' },
+      offsetSec: 0,
+      gainDb: 0,
+      audio: ref,
+    });
+    await storage.saveProject('Saved', project);
+    const page = electronPage(root, library);
+    const loaded = await page.loadProject('Saved');
+    expect(loaded).toEqual(project);
+    const path = await page.pathOf('Saved', ref.file);
+    expect(isAbsolute(path)).toBe(true);
+    expect(await readFile(path)).toEqual(wave());
+    const fetchAudio = vi.fn();
+    vi.stubGlobal('fetch', fetchAudio);
+    const decodeAudioData = vi.fn();
+    const cache = new Samples({ sampleRate: 8000, decodeAudioData });
+    await expect(cache.load(path)).rejects.toThrow();
+    expect(cache.get(path)).toBeUndefined();
+    expect(fetchAudio).not.toHaveBeenCalled();
+    expect(decodeAudioData).not.toHaveBeenCalled();
   });
 });
