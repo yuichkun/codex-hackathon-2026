@@ -66,6 +66,7 @@ function readEvents(socket: Socket, emit: (event: EngineEvent) => void): void {
 export function startEngine(binary: string, emit: (event: EngineEvent) => void) {
   const lifetime = new AbortController();
   let socket: Socket | undefined;
+  let ready: Extract<EngineEvent, { ev: 'ready' }> | undefined;
   let stopChild: (() => void) | undefined;
   let unavailable: string | undefined;
   let lastPlan: Extract<EngineCommand, { cmd: 'setPlan' }> | undefined;
@@ -140,6 +141,7 @@ export function startEngine(binary: string, emit: (event: EngineEvent) => void) 
           });
         });
         readEvents(connection, (event) => {
+          if (event.ev === 'ready') ready = event;
           if ('re' in event && event.re !== undefined) awaitingReply.delete(event.re);
           emit(event);
         });
@@ -152,6 +154,7 @@ export function startEngine(binary: string, emit: (event: EngineEvent) => void) 
       } catch (error) {
         if (!attempt.signal.aborted) reason = `Cannot connect to native engine: ${String(error)}`;
       } finally {
+        ready = undefined;
         socket?.destroy();
         socket = undefined;
         if (!attempt.signal.aborted) stopChild();
@@ -190,6 +193,9 @@ export function startEngine(binary: string, emit: (event: EngineEvent) => void) 
 
   return {
     close,
+    get ready() {
+      return ready;
+    },
     send(command: EngineCommand): void {
       if (command.cmd === 'quit') {
         void close();
@@ -205,27 +211,51 @@ export function startEngine(binary: string, emit: (event: EngineEvent) => void) 
   };
 }
 
-export function register(context: HostContext): void {
-  // The bundled Electron main is CommonJS. Only this adapter needs Electron at runtime.
-  const { app } = require('electron') as typeof import('electron');
+// The bundled Electron main is CommonJS. Only this adapter needs Electron at runtime.
+export function register(
+  context: HostContext,
+  app = (require('electron') as typeof import('electron')).app,
+): void {
   const binary =
     process.env.ENGINE_BIN ??
     join(context.paths.repo, 'engine/dist/Engine.app/Contents/MacOS/Engine');
   // main registers us before creating the window. Hold startup events until the page is loaded.
   let pageReady = false;
+  let pageVersionBase = 0;
+  let highestPlanVersion = 0;
   const earlyEvents: EngineEvent[] = [];
   app.once('browser-window-created', (_event, window) => {
-    window.webContents.once('did-finish-load', () => {
+    window.webContents.on('did-finish-load', () => {
+      if (pageReady) {
+        // Each page numbers its plans from one, but the same engine keeps its previous version.
+        pageVersionBase = highestPlanVersion;
+        if (engine.ready) window.webContents.send(CHANNELS.engineEvent, engine.ready);
+        return;
+      }
       pageReady = true;
       for (const event of earlyEvents.splice(0))
         window.webContents.send(CHANNELS.engineEvent, event);
     });
   });
   const engine = startEngine(binary, (event) => {
-    if (!pageReady) earlyEvents.push(event);
-    else context.window()?.webContents.send(CHANNELS.engineEvent, event);
+    if (!pageReady) {
+      earlyEvents.push(event);
+      return;
+    }
+    const contents = context.window()?.webContents;
+    // A new handshake during reload will be delivered when the new page finishes loading.
+    if (event.ev === 'ready' && contents?.isLoadingMainFrame()) return;
+    contents?.send(CHANNELS.engineEvent, event);
   });
-  const onCommand = (_event: Electron.IpcMainEvent, command: EngineCommand) => engine.send(command);
+  const onCommand = (_event: Electron.IpcMainEvent, command: EngineCommand) => {
+    if (command.cmd === 'setPlan') {
+      const version = pageVersionBase + command.plan.version;
+      highestPlanVersion = Math.max(highestPlanVersion, version);
+      engine.send({ ...command, plan: { ...command.plan, version } });
+    } else {
+      engine.send(command);
+    }
+  };
   context.ipcMain.on(CHANNELS.engineCommand, onCommand);
   app.once('before-quit', (event) => {
     event.preventDefault();
