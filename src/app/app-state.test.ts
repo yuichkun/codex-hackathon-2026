@@ -65,7 +65,10 @@ describe('app-state', () => {
     const app = createAppState(createBrowserHost(), () => engine.connection);
     engine.ready();
     await app.loaded;
-    await vi.advanceTimersByTimeAsync(16);
+    // Start comparing after the fixture's Pulse region has reached the engine.
+    await vi.waitFor(() =>
+      expect(engine.plans().at(-1)?.tracks[1]?.notes.length).toBeGreaterThan(0),
+    );
     const initialPlans = engine.plans();
     const initial = initialPlans.at(-1)!;
     expect(initial.tracks[0]!.notes[0]!.pitch).toBe(60);

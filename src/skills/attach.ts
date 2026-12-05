@@ -1,0 +1,216 @@
+// Keep the library builds and the derived notes of skill regions in sync with the store.
+// Undo and redo already carry their generated notes in the store's snapshots.
+import type { Store } from '../core/ops.ts';
+import type { NoteRegion, Project, Region, RegionId } from '../core/schema.ts';
+import type { BuiltSkill, HostSkills } from '../host/api.ts';
+import { buildSkillInput } from './input.ts';
+import type { SkillRuntime } from './runtime.ts';
+import type { SkillDescription } from './worker.ts';
+
+export interface SkillRegionStatus {
+  note?: string;
+  error?: string;
+}
+
+export interface AttachedSkills {
+  ready: Promise<void>;
+  catalog: ReadonlyMap<string, SkillDescription>;
+  regions: ReadonlyMap<RegionId, SkillRegionStatus>;
+  subscribe(listener: () => void): () => void;
+  dispose(): void;
+}
+
+interface Build {
+  description?: SkillDescription;
+  error?: string;
+}
+
+const errorText = (reason: unknown) => (reason instanceof Error ? reason.message : String(reason));
+
+function sameInputs(previous: unknown[] | undefined, current: unknown[]): boolean {
+  return previous?.length === current.length && current.every((item, i) => item === previous[i]);
+}
+
+// Material can itself be another skill's output. A circular chain has no first input.
+function hasCircularMaterial(region: RegionId, byId: Map<RegionId, Region>): boolean {
+  const visited = new Set<RegionId>();
+  function reachesRegion(id: RegionId): boolean {
+    if (id === region) return true;
+    if (visited.has(id)) return false;
+    visited.add(id);
+    const source = byId.get(id)?.source;
+    return source?.kind === 'skill' && source.material.some(reachesRegion);
+  }
+  const source = byId.get(region)?.source;
+  return source?.kind === 'skill' && source.material.some(reachesRegion);
+}
+
+export function attachSkills(
+  store: Store,
+  runtime: SkillRuntime,
+  skills: HostSkills,
+): AttachedSkills {
+  const builds = new Map<string, Build>();
+  const catalog = new Map<string, SkillDescription>();
+  const regions = new Map<RegionId, SkillRegionStatus>();
+  const inputs = new Map<RegionId, unknown[]>();
+  const unfinished = new WeakMap<NoteRegion, unknown[]>();
+  const listeners = new Set<() => void>();
+  let disposed = false;
+  let listed = false;
+
+  function notify() {
+    for (const listener of listeners) listener();
+  }
+
+  async function generate(
+    project: Project,
+    region: NoteRegion,
+    name: string,
+    description: SkillDescription,
+    dependencies: unknown[],
+  ) {
+    const id = region.id;
+    unfinished.set(region, dependencies);
+    try {
+      const data = buildSkillInput(project, id, description.controls);
+      const output = await runtime.run(name, data);
+      if (inputs.get(id) !== dependencies) return;
+      const result = store.commit({
+        ops: [
+          { op: 'replaceNotes', region: id, notes: output.notes, controllers: output.controllers },
+        ],
+        author: { kind: 'skill', region: id },
+        derived: true,
+      });
+      if (!result.ok) throw new Error(result.error.message);
+      if (inputs.get(id) !== dependencies) return;
+      regions.set(id, { note: output.note });
+    } catch (reason) {
+      if (inputs.get(id) !== dependencies) return;
+      regions.set(id, { error: errorText(reason) });
+    }
+    unfinished.delete(region);
+    notify();
+  }
+
+  function refresh(restoring = false) {
+    const project = store.project;
+    const byId = new Map(project.tracks.flatMap((t) => t.regions.map((r) => [r.id, r] as const)));
+    let changed = false;
+    for (const id of inputs.keys()) {
+      if (byId.get(id)?.source.kind === 'skill') continue;
+      inputs.delete(id);
+      regions.delete(id);
+      changed = true;
+    }
+
+    for (const track of project.tracks) {
+      for (const region of track.regions) {
+        const { source, id } = region;
+        if (region.kind !== 'notes' || source.kind !== 'skill') continue;
+        const build = builds.get(source.skill);
+        const circular = hasCircularMaterial(id, byId);
+        // Compare immutable source and material by identity. Excluding this region's own
+        // output lets its derived commit notify dependants without triggering itself.
+        const dependencies: unknown[] = [
+          build,
+          build ? false : listed,
+          source,
+          region.start,
+          region.length,
+          project.tempoBpm,
+          project.meter.numerator,
+          project.meter.denominator,
+          track.id,
+          track.name,
+          track.instrument?.plugin.name,
+          circular,
+        ];
+        for (const material of source.material) {
+          const phrase = byId.get(material);
+          if (phrase?.kind === 'notes') dependencies.push(phrase.notes, phrase.controllers);
+        }
+        if (sameInputs(inputs.get(id), dependencies)) continue;
+        inputs.set(id, dependencies);
+        changed = true;
+        const error = circular
+          ? 'This skill has a circular material reference.'
+          : (build?.error ?? (!build && listed ? `Unknown skill: ${source.skill}.` : undefined));
+        regions.set(id, error ? { error } : {});
+        // A completed history snapshot already contains the exact generated note IDs.
+        // A snapshot left before its run finished still needs that output when revisited.
+        if (
+          !error &&
+          build?.description &&
+          (!restoring || sameInputs(unfinished.get(region), dependencies))
+        ) {
+          void generate(project, region, source.skill, build.description, dependencies);
+        }
+      }
+    }
+    if (changed) notify();
+  }
+
+  async function register(built: BuiltSkill) {
+    if (disposed) return;
+    const { name } = built;
+    const loading: Build = {};
+    builds.set(name, loading);
+    catalog.delete(name);
+    refresh();
+    notify();
+    const result: Build = {};
+    try {
+      await runtime.setSkill(built);
+      if (disposed || builds.get(name) !== loading) return;
+      if (!built.load && built.code === undefined && !built.error) {
+        result.error = `Unknown skill: ${name}.`;
+      } else {
+        result.description = await runtime.describe(name);
+      }
+    } catch (reason) {
+      result.error = errorText(reason);
+    }
+    if (disposed || builds.get(name) !== loading) return;
+    builds.set(name, result);
+    if (result.description) catalog.set(name, result.description);
+    refresh();
+    notify();
+  }
+
+  const stopHost = skills.onChange((built) => void register(built));
+  const stopStore = store.subscribe((change) => {
+    if (change.kind === 'project') refresh(change.undone !== undefined);
+  });
+  const ready = skills.list().then(async (initial) => {
+    if (disposed) return;
+    // A rebuild notification may arrive while the initial host listing is in flight.
+    await Promise.all(initial.filter(({ name }) => !builds.has(name)).map(register));
+    if (disposed) return;
+    listed = true;
+    refresh();
+  });
+  refresh();
+
+  return {
+    ready,
+    catalog,
+    regions,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    dispose() {
+      disposed = true;
+      stopStore();
+      stopHost();
+      inputs.clear();
+      listeners.clear();
+      for (const name of builds.keys()) {
+        void runtime.setSkill({ name, builtAt: Date.now() }).catch(() => {});
+      }
+      builds.clear();
+    },
+  };
+}
