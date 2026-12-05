@@ -18,6 +18,13 @@ export function createBrowserHost(): HostApi {
     kind: 'browser',
     engine: null,
     ai: null,
+    samples: {
+      list: async () => [],
+      bytes: async () => {
+        throw new Error('Unknown sample.');
+      },
+      onChange: () => () => {},
+    },
     storage: {
       listProjects: async () =>
         [...projects].map(([name, { modifiedAt }]) => ({ name, modifiedAt })),

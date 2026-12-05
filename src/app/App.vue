@@ -17,6 +17,8 @@ import AiPanel from './views/AiPanel.vue';
 import PianoRollView from './views/PianoRollView.vue';
 import PluginParams from './views/PluginParams.vue';
 import PluginPicker from './views/PluginPicker.vue';
+import SampleBrowser from './views/SampleBrowser.vue';
+import { useSampleBrowser } from './views/samples/browser.ts';
 import SkillBrowser from './views/SkillBrowser.vue';
 import SkillPanel from './views/SkillPanel.vue';
 import TimelineView from './views/TimelineView.vue';
@@ -24,6 +26,8 @@ import TransportBar from './views/TransportBar.vue';
 
 const state = createAppState(getHost());
 const { project, session, focusedRegion, history, canUndo, canRedo, engineKind, error } = state;
+const sampleBrowser = useSampleBrowser(getHost().samples, state.sampleActions, () => session.value);
+const { samples, previewing, error: sampleError } = sampleBrowser;
 const { status, items, busy } = state.ai;
 const editor = ref<HTMLElement>();
 
@@ -196,8 +200,24 @@ onBeforeUnmount(() => {
         :session="session"
         @transaction="state.commit"
         @session="state.setSession"
+        @dragover="sampleBrowser.sampleDrag"
+        @drop="sampleBrowser.sampleDrag"
         @seek="state.seek"
       />
+      <details
+        class="plugins"
+        @toggle="!($event.currentTarget as HTMLDetailsElement).open && sampleBrowser.stop()"
+      >
+        <summary>Samples</summary>
+        <SampleBrowser
+          :samples="samples"
+          :track="selectedTrack?.name"
+          :previewing="previewing"
+          @preview="sampleBrowser.preview"
+          @place="sampleBrowser.place"
+        />
+        <p v-if="sampleError" role="alert">{{ sampleError }}</p>
+      </details>
       <SkillBrowser :skills="skills" :track="selectedTrack?.name" @place="state.placeSkill" />
       <SkillPanel
         v-if="focusedRegion?.source.kind === 'skill'"

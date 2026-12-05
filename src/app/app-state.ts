@@ -22,6 +22,7 @@ import { attachSkills } from '../skills/attach.ts';
 import { createSkillRuntime } from '../skills/runtime.ts';
 import { createPluginControls } from './plugins.ts';
 import { createRecording } from './record.ts';
+import { createSampleActions } from './views/samples/place.ts';
 
 export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine) {
   const store = createStore(demoProject);
@@ -103,10 +104,12 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
   });
 
   let engine = host.engine ?? makeFakeEngine();
+  const sampleActions = createSampleActions(host, store, () => projectFolder ?? store.project.name);
   const ai = createAiSession(host.ai, {
     store,
     engine: () => engine,
     prepareToListen,
+    samples: sampleActions,
     skills: createToolSkills(host.skills, store),
   });
   const plugins = createPluginControls(store, () => engine, showError);
@@ -520,6 +523,7 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
   return {
     ai,
     aiChangedRegions,
+    sampleActions,
     store,
     plugins,
     project,
