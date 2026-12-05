@@ -32,6 +32,7 @@ function onKeyDown(event: KeyboardEvent) {
     if (event.shiftKey) state.redo();
     else state.undo();
   } else if (!command && !event.shiftKey && key === ' ') {
+    if (target instanceof Element && target.closest('button')) return;
     event.preventDefault();
     if (event.repeat) return;
     if (session.value.playing) state.stop();
