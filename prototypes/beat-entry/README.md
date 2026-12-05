@@ -4,7 +4,9 @@
 
 ## ローカルで起動する
 
-Node.js 22.12以上のLTS版を使用する。初回はリポジトリをcloneし、試作フォルダのパッケージを起動する。
+Macのデモ版はNode.js 22.12以上で動く。取得済みの `CPA_BBL_80_Notorious_Kit.zip` を「ダウンロード」に置き、デモフォルダの `Start Beat Entry.command` を開く。ブラウザが起動してキットを自動で読み込む。ターミナルからは同じフォルダで `node stage.mjs` を実行できる。通常はポート3000を使い、使用中なら空きポートで開く。
+
+開発時はリポジトリからViteを起動する。
 
 ```sh
 git clone --branch prototype/beat-entry https://github.com/yuichkun/codex-hackathon-2026.git
@@ -13,9 +15,9 @@ npm --prefix prototypes/beat-entry ci
 npm --prefix prototypes/beat-entry run dev -- --open
 ```
 
-この `npm --prefix` コマンドはclone済みのリポジトリ直下からも使える。Vite+を使う場合は `cd prototypes/beat-entry`、`npm ci`、`vp run dev` の順で起動する。
+Vite+を使う場合はリポジトリ直下で依存関係をインストールし、`vp run dev` で起動する。
 
-起動した端末のブラウザで [タイムライン](http://127.0.0.1:3000/) を開く。ポート3000が使用中なら起動時にエラーが出る。すでにこのブランチのViteを起動している場合は、同じcloneの別ターミナルで `git pull --ff-only` を実行すると更新が反映される。ページを再読み込みすると、作成したリージョンと差し替えたサンプルはリセットされる。
+起動した端末のブラウザで [タイムライン](http://127.0.0.1:3000/) を開く。ポート3000が使用中なら起動時にエラーが出る。すでにこのブランチのViteを起動している場合は、同じcloneの別ターミナルで `git pull --ff-only` を実行すると更新が反映される。ページを再読み込みするとタイムラインは初期状態に戻り、同じオリジンで保存したキットは復元される。
 
 ## お手本と手描きを記録する
 
@@ -30,8 +32,8 @@ npm --prefix prototypes/beat-entry run dev -- --open
 ## 打ち込む、聴く、配置する
 
 1. 空の小節をクリックしてリージョンを作り、そのリージョンをもう一度クリックして生成画面を開く。
-2. **1/8**、**1/16**、**1/32** で入力グリッドの細かさを選ぶ。初期表示は1小節16ステップ。下から Kick、Snare、Clap、Low Tom、High Tom、Closed Hat、Open Hat、Ride の順に並ぶ。楽器の行で鳴らしたいマスを押す。もう一度押すと消える。最初の1音から上に3候補が並び、入力を変えるとすぐに更新される。候補の再生ボタンでループを聴き比べられる。
-3. パッドの中心では、中央の候補で入力したリズムをそのまま聴ける。左の **Chill** では打点を間引き、右の **Jazz** ではスウィングとキック・スネアの掛け合いを加える。下の **Acoustic** は柔らかな音と抑えた強弱、上の **Metal** は強いアタックとキックの連打を使う。試聴しながらパッドを動かして比較できる。
+2. **1/8**、**1/16**、**1/32** で入力グリッドの細かさを選ぶ。初期表示は1小節16ステップ。下から Kick、Clap、Percussion、808、Synth、Closed Hat、Shaker、Ride の順に並ぶ。楽器の行で鳴らしたいマスを押す。もう一度押すと消える。最初の1音から上に3候補が並び、入力を変えるとすぐに更新される。候補の再生ボタンでループを聴き比べられる。
+3. パッドの中心では、中央の候補で入力したリズムをそのまま聴ける。左の **Chill** では打点を間引き、右の **Jazz** ではスウィングとキック・クラップの掛け合いを加える。下の **Acoustic** は柔らかな音と抑えた強弱、上の **Metal** は強いアタックとキックの連打を使う。試聴しながらパッドを動かして比較できる。
 4. 候補のチェックを押すと、その1小節がリージョンに入る。タイムライン上のリージョン内の再生ボタンでその区間を、タイムラインの再生ボタンで配置全体を聴ける。
 5. リージョンの右端を横へドラッグし、離すと小節単位で長さが変わる。伸ばした区間は、それまでのノートの小節内の位置と前後関係から続きを生成する。短くすると末尾の区間が切り取られる。長さの上限は次のリージョンかタイムラインの末尾。
 
@@ -57,24 +59,22 @@ npm --prefix prototypes/beat-entry run dev -- --open
 
 ## サンプルとMIDI入力
 
-生成画面上部の4つの四角のボタン（**Import Beatmaker kit ZIP**）で、手元のNotorious KitのZIPをそのまま読み込める。プリセットが指定する8つのWAV、各音の再生範囲と音量を使う。読み込み後の音色は下からKick、Clap、Percussion、808、Synth、Closed Hat、Shaker、Ride。試聴・リージョン・外部MIDIで同じキットが鳴る。ZIPは端末のブラウザに保存され、同じブラウザ・同じURLで次に開いたときにも使える。
+全再生経路で **Capsun ProAudioのNotorious Kit** を使う。プリセットの各WAV、トリム、音量を使い、弱打は同じ音源をベロシティで鳴らす。
 
-Editの各行の左端にある楽器アイコンを押し、その音に使うオーディオファイルを選ぶ。ページを開いている間、全リージョンで同じキットを使う。標準の音を変更したい場合は、下記のWAVを差し替える。
+ローカルでは取得済みのZIPをマシンの `~/Downloads` から読み込む。別の場所にある場合は `BEAT_ENTRY_KIT_PATH` にZIPの絶対パスを指定できる。本人限定のホスト版では、初回にZIPを選び、その端末のブラウザに保存する。音源が見つからないときはキット選択が表示され、キットが読み込まれるまで再生は無音になる。
 
-| MIDIノート番号 | 音色 | ファイル |
-| --- | --- | --- |
-| 36 | キック | `audio/kick.wav` |
-| 38 | スネア | `audio/snare.wav` |
-| 39 | クラップ | `audio/clap.wav` |
-| 45 | ロータム | `audio/low-tom.wav` |
-| 50 | ハイタム | `audio/high-tom.wav` |
-| 42 | クローズドハイハット | `audio/hat.wav` |
-| 46 | オープンハイハット | `audio/open-hat.wav` |
-| 51 | ライド | `audio/ride.wav` |
+| MIDIノート | Notorious Kitの音色 |
+| --- | --- |
+| 36 | Kick |
+| 38 | Clap |
+| 39 | Percussion |
+| 42 | Closed Hat |
+| 45 | 808 |
+| 46 | Shaker |
+| 50 | Synth |
+| 51 | Ride |
 
-キック、スネア、タム、ハット、ライドの元音は **Virtuosity Drums**。ボストンのVirtuosity Musical InstrumentsのドラムセットをAustin McMahonが演奏した録音から、試作用のワンショットを編集した。弱いスネアとクローズドハットには別に録音された弱打を使う。クラップには **Versilian Community Sample Library** の手拍子を使った。どちらの録音もCC0 1.0。[Virtuosity Drums](https://versilian-studios.com/virtuosity-drums/) · [音源ライセンス](https://github.com/sfzinstruments/virtuosity_drums/blob/9f04cf9a734527edfbb0a4eee1f674e45bbf71bc/LICENSE) · [VCSLの録音とライセンス](https://github.com/sgossner/VCSL/tree/c1ea7bcc3c7309650ab0da9d15c9cd1fbc4a4c7e)
-
-アプリから直接鳴らす場合は、ボタン操作などのユーザージェスチャーで `await window.beatDrums.enableAudio()` を呼び、その後 `window.beatDrums.send([0x99, 36, 100])` などのMIDIメッセージを渡す。全16チャンネルのNote Onを受け取り、ベロシティで音量を変えてサンプルを最後まで鳴らす。
+アプリから直接鳴らす場合は、ボタン操作などのユーザージェスチャーで `await window.beatDrums.enableAudio()` を呼び、その後 `window.beatDrums.send([0x99, 36, 100])` などのMIDIメッセージを渡す。全16チャンネルのNote Onを受け取り、ベロシティで音量を変えてプリセット指定の区間を鳴らす。
 
 外部MIDI入力を使うには、Web MIDI対応ブラウザでパターンを反映したリージョンを開き、Editを選ぶ。MIDIアイコンを押し、ブラウザに確認されたらMIDIの使用を許可する。接続した機器で上表のノートを送ると同じキットが鳴る。もう一度アイコンを押すと切断する。ページを再読み込みした後は、MIDIアイコンから再接続する。
 
@@ -82,7 +82,7 @@ Editの各行の左端にある楽器アイコンを押し、その音に使う�
 
 ## JUCE版を起動する
 
-JUCEの `WebBrowserComponent` に、ブラウザ版と同じHTML・スクリプト・スタイル・WAVを埋め込む。CMake 3.22以上とC++17コンパイラを使用する。LinuxではGUI関連の開発パッケージとWebKitGTKを用意する。初回の構成時にJUCEのソースを取得する。[JUCEのLinux依存パッケージ](https://github.com/juce-framework/JUCE/blob/e548e97a54a083acbfc330d584419fd074409045/docs/Linux%20Dependencies.md)
+JUCEの `WebBrowserComponent` に、ブラウザ版と同じHTML・スクリプト・スタイルを埋め込む。CMake 3.22以上とC++17コンパイラを使用する。LinuxではGUI関連の開発パッケージとWebKitGTKを用意する。初回の構成時にJUCEのソースを取得する。[JUCEのLinux依存パッケージ](https://github.com/juce-framework/JUCE/blob/e548e97a54a083acbfc330d584419fd074409045/docs/Linux%20Dependencies.md)
 
 リポジトリのルートからビルドして起動する（Linux）。
 
@@ -92,4 +92,4 @@ cmake --build /tmp/beat-entry-build --config Release --target BeatEntry
 /tmp/beat-entry-build/BeatEntry_artefacts/Release/BeatEntry
 ```
 
-ブラウザと同じDecisions APIをJUCE版で利用するには、同じコンピューターでViteを起動し、実行ファイルに `--local-server` を付けて起動する。通常起動では内蔵の画面とサンプルを使う。
+ブラウザと同じDecisions APIをJUCE版で利用するには、同じコンピューターでViteを起動し、実行ファイルに `--local-server` を付けて起動する。通常起動では内蔵の画面から端末のNotorious Kitを読み込む。

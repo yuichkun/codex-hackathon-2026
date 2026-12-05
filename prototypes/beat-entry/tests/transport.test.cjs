@@ -174,31 +174,6 @@ test('the audio clock carries the loop through a brief foreground main-thread st
   ]);
 });
 
-test('replacing and undoing a sample changes the next hit while keeping ringing and other voices', async () => {
-  const { transport, window, calls, runThrough, audibleBefore } = setup();
-  const schedule = window.beatDrums.schedule;
-  let kick = 'bundled';
-  window.beatDrums.schedule = (note, velocity, time) => {
-    const source = schedule(note, velocity, time);
-    source.sound = note === 36 ? kick : 'hat';
-    return source;
-  };
-  const events = [0, 1, 2].flatMap(step => [36, 42].map(note => ({ step, note, velocity: 90 })));
-  await transport.play('edit', events, 4);
-  runThrough(0.06);
-  function setKick(sound) {
-    kick = sound;
-    window.dispatchEvent(new CustomEvent('beat-entry:sample-replaced', { detail: { note: 36 } }));
-  }
-  setKick('replacement');
-  runThrough(0.20);
-  setKick('bundled');
-  runThrough(0.32);
-  const kicks = audibleBefore(0.32).filter(hit => hit.note === 36);
-  assert.deepEqual(kicks.map(hit => hit.source.sound), ['bundled', 'replacement', 'bundled']);
-  assert.equal(calls.filter(hit => hit.note === 42 && hit.time < 0.32).length, 3);
-});
-
 test('same-slot 32nds retain separate times and tones, including a live tone edit', async () => {
   const { transport, runThrough, audibleBefore } = setup();
   const first = { step: 0, note: 36, velocity: 96 };

@@ -149,6 +149,8 @@
       .performance-tools svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
       .sequence-voice, .inpaint-lane-key { overflow: hidden; }
       .performance-status, .kit-status { margin: 0; padding: 6px 12px; font: 13px system-ui, sans-serif; border-bottom: 1px solid var(--line); }
+      .kit-status { line-height: 1.5; }
+      .kit-recover { min-height: 32px; padding-inline: 5px; text-decoration: underline; }
       @media (max-width: 480px) {
         .color-palette { padding-inline: 3px; }
         .color-palette button { width: 28px; }
@@ -203,7 +205,7 @@
             <button type="button" class="performance-import" aria-label="Import performance MIDI">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 18V6a1 1 0 0 1 1-1h5l2 2.5h9a1 1 0 0 1 1 1V10M2.5 19l3-7h16l-3 7z"/></svg>
             </button>
-            <button type="button" class="kit-import" aria-label="Import Beatmaker kit ZIP" title="Import Beatmaker kit ZIP">
+            <button type="button" class="kit-import" aria-label="Import Notorious Beatmaker kit ZIP" title="Import Notorious Beatmaker kit ZIP">
               <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M13 17.5h9m-4.5-4.5v9"/></svg>
             </button>
             <input type="file" class="kit-file" accept=".zip,application/zip,application/x-zip-compressed" hidden>
@@ -214,7 +216,7 @@
           <button class="close" type="button" aria-label="Return to timeline"></button>
         </div>
         <p class="performance-status" role="status" hidden></p>
-        <p class="kit-status" role="status" hidden></p>
+        <p class="kit-status" role="status" hidden><span></span> <button type="button" class="kit-recover">Choose ZIP</button></p>
         <div class="editor-panes">
           <section class="image-pane" tabindex="0" aria-label="Rhythm sketch" aria-description="Choose a color, then click or drag to draw. Use the arrow keys to move and Space or Enter to place a mark.">
             <div class="marks" aria-hidden="true"></div>

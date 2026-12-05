@@ -1,21 +1,14 @@
 (() => {
   'use strict';
 
-  const scriptURL = document.currentScript?.src;
-  const sampleRoot = scriptURL ? new URL('./', scriptURL) : new URL('audio/', document.baseURI);
-  const voices = new Map(window.beatKit.map(voice =>
-    [voice.note, { ...voice, defaultBuffer: null, fallback: null, replacement: null, loading: null, revision: 0 }]
-  ));
-  const pending = [];
-  let context = null;
-  let output;
+  const lanes = new Map(window.beatKit.map(({ note, shelfHz }) => [note, shelfHz]));
   const mixRange = 4;
-  let enabling = 0;
+  const pending = [];
+  let context, output;
+  let enabling = null;
   let enabled = false;
   let importedKit = null;
   let kitRevision = 0;
-  let preparingStock = null;
-  let finishStockWait;
 
   function audioContext() {
     if (!context) {
@@ -37,52 +30,24 @@
       }
       output.curve = curve;
       output.connect(context.destination);
-      context.addEventListener('statechange', flush);
     }
     return context;
   }
 
-  function loadDefault(voice) {
-    if (voice.defaultBuffer) return Promise.resolve();
-    if (!voice.loading) {
-      voice.loading = (async () => {
-        // Keep the shipped sound available even if a replacement wins during kit loading.
-        voice.defaultBuffer = await decodeFile(voice.file);
-        if (voice.fallback) {
-          voice.fallback = null;
-          if (!voice.replacement && !importedKit) notifySample(voice.note);
-        }
-      })().catch(error => {
-        if (!voice.replacement && !voice.fallback && !importedKit) throw error;
-      }).finally(() => {
-        voice.loading = null;
-      });
-    }
-    return voice.loading;
-  }
-
-  async function decodeFile(file) {
-    const response = await fetch(new URL(file, sampleRoot));
-    if (!response.ok) throw new Error('Could not load ' + file + ' (HTTP ' + response.status + ')');
-    return audioContext().decodeAudioData(await response.arrayBuffer());
-  }
-
-  function play(voice, velocity, time, tone) {
+  function play(sample, velocity, time, tone) {
     const source = context.createBufferSource();
     const gain = context.createGain();
     const start = Math.max(context.currentTime, time);
-    const imported = voice.replacement ? null : importedKit?.get(voice.note);
-    const level = velocity / (127 * mixRange) * (imported?.volume ?? 1);
+    const level = velocity / (127 * mixRange) * sample.volume;
     const colour = Number.isFinite(tone) ? 2 * Math.min(1, Math.max(0, tone)) - 1 : 0;
-    const softLayer = velocity < 64 ? voice.softBuffer : null;
-    source.buffer = voice.replacement?.buffer ?? imported?.buffer ?? softLayer ?? voice.defaultBuffer ?? voice.fallback;
+    source.buffer = sample.buffer;
     gain.gain.value = level;
     let shelf;
     if (colour !== 0) {
-      // Change attack and overtones on this hit, including on an imported sample.
+      // Shape this strike without changing the sample or the other ringing voices.
       shelf = context.createBiquadFilter();
       shelf.type = 'highshelf';
-      shelf.frequency.value = Math.min(voice.shelfHz, context.sampleRate * 0.45);
+      shelf.frequency.value = Math.min(sample.shelfHz, context.sampleRate * 0.45);
       shelf.gain.value = colour * (colour < 0 ? 12 : 6);
       if (colour < 0) {
         gain.gain.setValueAtTime(level * (1 + 0.85 * colour), start);
@@ -99,95 +64,61 @@
       shelf?.disconnect();
       gain.disconnect();
     };
-    if (imported) source.start(start, imported.offset, imported.duration);
-    else source.start(start);
+    source.start(start, sample.offset, sample.duration);
     return source;
   }
 
-  function flush() {
-    if (!enabled || context.state !== 'running' || !pending.length) return;
-    const start = context.currentTime;
-    const firstArrival = pending[0].arrival;
-    for (const event of pending.splice(0)) {
-      // Keep the rhythm of live hits received while the initial kit was decoding.
-      const time = event.when ?? (start + (event.arrival - firstArrival) / 1000);
-      play(event.voice, event.velocity, time);
-    }
-  }
-
   async function prepareKit() {
-    if (window.beatLocalKitReady) await window.beatLocalKitReady.catch(() => {});
-    if (importedKit) return;
-    if (preparingStock) return preparingStock;
-    // A local import can finish while a slow or offline stock fetch is pending.
-    preparingStock = new Promise((resolve, reject) => {
-      finishStockWait = resolve;
-      Promise.all(Array.from(voices.values(), loadDefault)).then(resolve, reject);
-    }).finally(() => {
-      preparingStock = null;
-      finishStockWait = null;
-    });
-    for (const voice of voices.values()) {
-      if (voice.softFile && !voice.softLoading) {
-        // Start optional layers once, independently of the first playable hit.
-        voice.softLoading = decodeFile(voice.softFile)
-          .then(buffer => { voice.softBuffer = buffer; })
-          .catch(() => {});
-      }
-    }
-    return preparingStock;
+    if (!importedKit && window.beatLocalKitReady) await window.beatLocalKitReady;
+    if (!importedKit) throw new Error('Import the Notorious kit before playback.');
   }
 
-  // Call from a user gesture. The resolved context exposes the audio clock.
+  // Resume within the user gesture, even when the saved kit is still decoding.
   async function enableAudio() {
+    if (enabling) return enabling;
     const ctx = audioContext();
-    enabling++;
-    try {
-      const resumed = ctx.state === 'running' ? Promise.resolve() : ctx.resume();
-      await Promise.all([resumed, prepareKit()]);
+    const resumed = ctx.state === 'running' ? Promise.resolve() : ctx.resume();
+    enabling = Promise.all([resumed, prepareKit()]).then(() => {
+      if (ctx.state !== 'running') throw new Error('Audio is suspended.');
       enabled = true;
-      if (ctx.state === 'running') flush();
-      else pending.length = 0;
+      if (pending.length) {
+        const start = ctx.currentTime;
+        const first = pending[0].arrival;
+        for (const hit of pending) {
+          play(importedKit.get(hit.note), hit.velocity, hit.when ?? (start + (hit.arrival - first) / 1000));
+        }
+      }
       return ctx;
-    } finally {
-      enabling--;
-      if (!enabled && !enabling) pending.length = 0;
-    }
+    }).finally(() => {
+      pending.length = 0;
+      enabling = null;
+    });
+    return enabling;
   }
 
-  // Controllers may use any channel. Drum samples play to their natural end.
+  // MIDI Note On is accepted on every channel; late input during a suspension is dropped.
   function send(bytes, when) {
     if (!bytes || bytes.length !== 3) return false;
-    const status = bytes[0];
-    if (!Number.isInteger(status) || status < 0x90 || status > 0x9f) return false;
-    const voice = voices.get(bytes[1]);
-    const velocity = bytes[2];
-    if (!voice || !Number.isInteger(velocity) || velocity < 1 || velocity > 127) return false;
+    const status = bytes[0], note = bytes[1], velocity = bytes[2];
+    if (!Number.isInteger(status) || status < 0x90 || status > 0x9f || !lanes.has(note) ||
+        !Number.isInteger(velocity) || velocity < 1 || velocity > 127) return false;
     if (when !== undefined && (!Number.isFinite(when) || when < 0)) return false;
-    if (!enabled && !enabling) return false;
-
     if (enabled) {
-      // A live hit played during an interruption must not sound later at resume.
       if (context.state !== 'running') return false;
-      play(voice, velocity, when ?? context.currentTime);
+      play(importedKit.get(note), velocity, when ?? context.currentTime);
     } else {
-      // Bound the backlog if a device streams MIDI before the browser unlocks audio.
-      if (pending.length >= 256) return false;
-      pending.push({ voice, velocity, when, arrival: performance.now() });
+      if (!enabling || (!importedKit && !window.beatLocalKitReady) || pending.length >= 256) return false;
+      pending.push({ note, velocity, when, arrival: performance.now() });
     }
     return true;
   }
 
-  function notifySample(note, undo) {
-    window.dispatchEvent(new CustomEvent('beat-entry:sample-replaced', { detail: { note, undo } }));
-  }
-
   async function setKit(entries) {
     const revision = ++kitRevision;
-    if (!Array.isArray(entries) || entries.length !== voices.size) throw new TypeError('Expected one sample per drum lane');
+    if (!Array.isArray(entries) || entries.length !== lanes.size) throw new TypeError('Expected one sample per drum lane');
     const names = new Map();
     for (const entry of entries) {
-      if (!entry || !voices.has(entry.note) || names.has(entry.note)) throw new RangeError('Invalid or duplicate drum lane');
+      if (!entry || !lanes.has(entry.note) || names.has(entry.note)) throw new RangeError('Invalid or duplicate drum lane');
       const { name, bytes, start, end, volume } = entry;
       if (typeof name !== 'string' || !name.trim() || !(bytes instanceof ArrayBuffer) || !bytes.byteLength)
         throw new TypeError('Each lane needs a name and audio bytes');
@@ -202,7 +133,7 @@
       decoded = await Promise.all(entries.map(async ({ note, bytes, start, end, volume }) => {
         const buffer = await ctx.decodeAudioData(bytes.slice(0));
         if (!Number.isFinite(buffer.duration) || buffer.duration <= 0) throw new RangeError('Empty decoded sample');
-        return [note, { buffer, offset: start * buffer.duration, duration: (end - start) * buffer.duration, volume }];
+        return [note, { buffer, shelfHz: lanes.get(note), offset: start * buffer.duration, duration: (end - start) * buffer.duration, volume }];
       }));
     } catch (error) {
       if (revision !== kitRevision) return false;
@@ -210,61 +141,17 @@
     }
     if (revision !== kitRevision) return false;
     importedKit = new Map(decoded);
-    for (const voice of voices.values()) {
-      voice.revision++;
-      voice.replacement = null;
-      voice.fallback = null;
-    }
-    finishStockWait?.();
     window.dispatchEvent(new CustomEvent('beat-entry:kit-loaded', { detail: { names } }));
-    return true;
-  }
-
-  async function setSample(note, sample) {
-    const voice = voices.get(note);
-    if (!voice) throw new RangeError('Unsupported drum note: ' + note);
-    const revision = ++voice.revision;
-    let buffer;
-    if (typeof AudioBuffer !== 'undefined' && sample instanceof AudioBuffer) {
-      buffer = sample;
-    } else if (sample instanceof ArrayBuffer) {
-      // decodeAudioData may detach its input. Keep the caller's buffer usable.
-      buffer = await audioContext().decodeAudioData(sample.slice(0));
-    } else if (sample instanceof Blob) {
-      buffer = await audioContext().decodeAudioData(await sample.arrayBuffer());
-    } else {
-      throw new TypeError('Expected a File, ArrayBuffer, or AudioBuffer');
-    }
-    if (revision !== voice.revision) return false;
-    const previous = voice.replacement;
-    const id = Symbol();
-    voice.replacement = { id, buffer };
-    function undo() {
-      if (voice.replacement?.id !== id) return false;
-      // A decode started before undo must not overwrite the restored sound.
-      voice.revision++;
-      voice.replacement = previous;
-      if (!previous && !importedKit && !voice.defaultBuffer && enabled) {
-        // If the kit loaded using this replacement during an outage, keep a
-        // playable buffer until the retry has restored the shipped sample.
-        voice.fallback = buffer;
-        void loadDefault(voice);
-      } else {
-        notifySample(note);
-      }
-      return true;
-    }
-    notifySample(note, undo);
     return true;
   }
 
   // A transport owns these scheduled voices and can cancel them on stop or live edits.
   function schedule(note, velocity, time, tone) {
-    const voice = voices.get(note);
-    if (!enabled || context.state !== 'running' || !voice || !Number.isInteger(velocity)
+    const sample = importedKit?.get(note);
+    if (!enabled || context.state !== 'running' || !sample || !Number.isInteger(velocity)
         || velocity < 1 || velocity > 127 || !Number.isFinite(time)) return null;
-    return play(voice, velocity, time, tone);
+    return play(sample, velocity, time, tone);
   }
 
-  window.beatDrums = { prepareKit, enableAudio, send, setKit, setSample, schedule };
+  window.beatDrums = { prepareKit, enableAudio, send, setKit, schedule };
 })();

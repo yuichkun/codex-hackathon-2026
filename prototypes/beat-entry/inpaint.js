@@ -26,7 +26,6 @@
 
   function setupInpaint(container, { onRegenerate, onChangeNote, onDivisionChange, transport }) {
     const lanes = window.beatKit;
-    const nameFor = lane => window.beatLocalKit?.nameFor(lane) || lane.name;
     const owner = 'inpaint';
     const tools = div('inpaint-tools');
     function tool(name, label) {
@@ -78,51 +77,13 @@
     for (const size of [8, 16, 32]) resolution.add(new Option('1/' + size, String(size)));
     tools.append(resolution);
     const play = tool('play', 'Play region');
-    const sampleStatus = document.createElement('p');
-    sampleStatus.className = 'inpaint-sample-status';
-    sampleStatus.setAttribute('role', 'status');
-    sampleStatus.hidden = true;
     const panel = div('inpaint-panel');
     const labels = div('inpaint-lanes');
     for (const lane of lanes) {
-      const key = document.createElement('button');
-      key.type = 'button';
-      key.className = 'inpaint-lane-key';
-      key.dataset.note = lane.note;
-      const sampleLabel = () => 'Replace ' + nameFor(lane) + ' sample';
-      function nameKey() {
-        key.textContent = nameFor(lane);
-        key.title = sampleLabel();
-        key.setAttribute('aria-label', key.title);
-      }
-      nameKey();
-      window.addEventListener('beat-entry:kit-loaded', nameKey);
-      const file = document.createElement('input');
-      file.type = 'file';
-      file.accept = 'audio/*,.wav';
-      file.hidden = true;
-      file.dataset.sampleNote = lane.note;
-      key.addEventListener('click', () => file.click());
-      let selection = 0;
-      file.addEventListener('change', async () => {
-        const selected = file.files[0];
-        file.value = '';
-        if (!selected) return;
-        const attempt = ++selection;
-        try {
-          const changed = await window.beatDrums.setSample(lane.note, selected);
-          if (attempt !== selection || !changed) return;
-          key.setAttribute('aria-label', sampleLabel());
-          if (sampleStatus.dataset.note === String(lane.note)) sampleStatus.hidden = true;
-        } catch {
-          if (attempt !== selection) return;
-          key.setAttribute('aria-label', sampleLabel() + ' (could not load, retry)');
-          sampleStatus.dataset.note = lane.note;
-          sampleStatus.textContent = 'Could not read the ' + nameFor(lane) + ' sample. Choose another audio file.';
-          sampleStatus.hidden = false;
-        }
-      });
-      labels.append(key, file);
+      const label = div('inpaint-lane-key');
+      label.dataset.note = lane.note;
+      label.textContent = label.title = lane.name;
+      labels.append(label);
     }
     const viewport = div('inpaint-viewport');
     const grid = div('inpaint-grid');
@@ -139,7 +100,7 @@
     panel.append(labels, viewport);
     panel.style.setProperty('--lane-count', lanes.length);
     container.classList.add('inpaint');
-    container.append(tools, sampleStatus, panel);
+    container.append(tools, panel);
     container.hidden = true;
 
     let region = null;
@@ -217,7 +178,7 @@
       for (const [row, lane] of lanes.entries()) {
         const strip = div('inpaint-row');
         strip.setAttribute('role', 'row');
-        strip.setAttribute('aria-label', nameFor(lane));
+        strip.setAttribute('aria-label', lane.name);
         for (let step = 0; step < steps; step++) {
           const button = document.createElement('button');
           button.className = 'inpaint-cell';
@@ -245,17 +206,10 @@
     }
     function nameCell(button) {
       const { column, row } = button.dataset;
-      button.setAttribute('aria-label', nameFor(lanes[row]) + ', bar ' + (Math.floor(column / division) + 1)
+      button.setAttribute('aria-label', lanes[row].name + ', bar ' + (Math.floor(column / division) + 1)
         + ', step ' + (column % division + 1) + (button.classList.contains('has-note') ? ', on' : ', off')
         + (button.classList.contains('has-substeps') ? ', contains subdivisions' : ''));
     }
-    window.addEventListener('beat-entry:kit-loaded', () => {
-      for (const [i, strip] of grid.querySelectorAll('.inpaint-row').entries()) {
-        strip.setAttribute('aria-label', nameFor(lanes[i]));
-      }
-      cells.forEach(nameCell);
-      sampleStatus.hidden = true;
-    });
     function drawNotes() {
       const notes = new Set(), subdivisions = new Set();
       for (const hit of region.events) {

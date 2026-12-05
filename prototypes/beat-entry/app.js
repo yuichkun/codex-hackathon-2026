@@ -2,9 +2,6 @@
   'use strict';
 
   if (new URLSearchParams(location.search).get('calibration') === '1') {
-    // Keep the bundled kit available if the phone loses its connection after opening the page.
-    // A first tap retries any sample that could not be prepared.
-    window.beatDrums.prepareKit().catch(() => {});
     window.setupCalibration();
     return;
   }
@@ -147,7 +144,7 @@
 
   function remember(slot, restore) {
     undoStack.push({ slot, restore });
-    // Past edits can hold entire decoded samples. Release old references as the session grows.
+    // Bound the number of retained edit snapshots.
     if (undoStack.length > 128) undoStack.shift();
   }
 
@@ -157,10 +154,6 @@
     const before = Object.fromEntries(fields.map(field => [field, region[field]]));
     remember(slot, () => Object.assign(region, before));
   }
-
-  window.addEventListener('beat-entry:sample-replaced', event => {
-    if (typeof event.detail?.undo === 'function') remember(null, event.detail.undo);
-  });
 
   document.addEventListener('keydown', event => {
     if (event.defaultPrevented || event.isComposing || event.key.toLowerCase() !== 'z'

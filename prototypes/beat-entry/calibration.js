@@ -24,7 +24,7 @@
     document.title = 'Calibration';
     document.querySelector('.timeline').hidden = true;
     dialog.setAttribute('aria-label', 'Calibration');
-    for (const selector of ['.close', '.edit-toggle', '.performance-tools']) bar.querySelector(selector).hidden = true;
+    for (const selector of ['.close', '.edit-toggle', '.performance-examples', '.performance-import']) bar.querySelector(selector).hidden = true;
 
     const referenceView = node('section', 'cal-reference');
     const heading = node('div', 'cal-reference-heading');
@@ -109,7 +109,7 @@
       for (let i = 1; i <= 4; i++) beats.append(node('span', '', String(i)));
       labels.append(node('span', 'cal-beat-label', 'Beat'));
       grid.append(beats);
-      for (const [note, label] of [[42, 'Hi-hat'], [38, 'Snare'], [36, 'Kick']]) {
+      for (const { note, name: label } of window.beatKit.filter(voice => [42, 38, 36].includes(voice.note))) {
         const row = node('div', 'cal-reference-lane');
         const hits = reference.events.filter(event => event.note === note);
         row.setAttribute('role', 'img');
@@ -173,7 +173,7 @@
         }, () => reflectPlayback(false));
       } catch {
         reflectPlayback(false);
-        message('Could not play the reference. Please try again.');
+        if (window.beatLocalKit.available) message('Could not play the reference. Please try again.');
       }
     });
 

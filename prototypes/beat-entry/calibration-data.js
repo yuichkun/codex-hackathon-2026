@@ -71,7 +71,7 @@
     order: 'Zero-based placement order, independent of x/y',
     step: 'Zero-based sixteenth note in a 16-step measure',
     offset: 'Signed timing in sixteenth notes added to step, zero when omitted',
-    note: 'MIDI note number; kick 36, snare 38, closed hi-hat 42',
+    note: 'MIDI note number; Kick 36, Clap 38, Closed Hat 42',
     velocity: 'MIDI Note On velocity, 1..127',
     direction: 'density increases to the right, tension upwards; each 0..1',
     candidates: 'Three event arrays in preview display order',

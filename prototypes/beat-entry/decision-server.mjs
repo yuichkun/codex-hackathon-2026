@@ -20,7 +20,7 @@ const questions = Object.entries(choices).map(([name, options]) => ({
   name, type: 'choice',
   instructions: 'Choose the ' + name + ' profile for this one-bar drum sketch. '
     + 'Steps 0 through 15.5 use sixteenth-note units; half steps are intentional thirty-second notes. '
-    + 'MIDI voices: 36 kick, 38 snare, 39 clap, 45 low tom, 50 high tom, 42 closed hi-hat, 46 open hi-hat, 51 ride. '
+    + 'MIDI voices: 36 kick, 38 clap, 39 percussion, 45 808 bass, 50 synth, 42 closed hi-hat, 46 shaker, 51 ride. '
     + 'Horizontal pad x is density: at 0 keep it sparse and chill, at 0.5 stay closest to the entered rhythm, '
     + 'and at 1 use jazz-style swung or displaced comping. Vertical pad y is tension: at 0 use quiet acoustic '
     + 'articulation, and at 1 use aggressive metal articulation and double kick. Interpolate between anchors.',

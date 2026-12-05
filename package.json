@@ -1,0 +1,8 @@
+{
+  "name": "beat-entry-prototype-workspace",
+  "private": true,
+  "scripts": {
+    "postinstall": "npm --prefix prototypes/beat-entry ci --include=dev --no-audit --no-fund",
+    "dev": "npm --prefix prototypes/beat-entry run dev --"
+  }
+}

@@ -1,10 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {crc32, deflateRawSync} = require('node:zlib');
-globalThis.window = {};
-require('../beatmaker-kit.js');
-const {read} = window.beatmakerKit;
-delete globalThis.window;
+const {createHash} = require('node:crypto');
+const {read, zipEntries, portableSha256} = require('../beatmaker-kit.js');
 
 // Synthetic ZIP writer. Some Beatmaker exports defer sizes to data descriptors.
 function zip(entries) {
@@ -49,12 +47,16 @@ function zip(entries) {
   return new Blob([...records, cd, end]);
 }
 
-const labels = ['kick', 'clap', 'closed-hat', 'shaker', 'perc', 'synth', 'ride', '808'];
+// Original identifiers, paired only with synthetic PCM bytes.
+const filenames = [
+  'BBL_kick_cy_fy_clunk.wav', 'BBL_clap_vintage_wars.wav', 'BBL_hihat_basic_deal.wav', 'BBL_shaker_doggo.wav',
+  'BBL_perc_octodoc.wav', 'BBL_synth_quest_Em.wav', 'BBL_cymbal_ride_chili.wav', 'BBL_808_missing_D.wav'
+];
 function fixture(changePreset = () => {}) {
-  const mappings = labels.map((label, i) => ({
-    index: i + 1, sample: {path: 'samples/' + label + '.wav', start: i === 2 ? .1 : 0, end: i === 4 ? .6 : 1}
+  const mappings = filenames.map((filename, i) => ({
+    index: i + 1, sample: {path: 'samples/' + filename, start: i === 2 ? .1 : 0, end: i === 4 ? .6 : 1}
   }));
-  const sounds = labels.map((label, i) => ({index: i + 1, volume: i / 8}));
+  const sounds = filenames.map((filename, i) => ({index: i + 1, volume: i / 8}));
   const entries = mappings.map(({index, sample}) => {
     const data = Buffer.alloc(46);
     data.write('RIFF'); data.writeUInt32LE(38, 4); data.write('WAVEfmt ', 8);
@@ -64,31 +66,38 @@ function fixture(changePreset = () => {}) {
     data.writeUInt32LE(2, 40); data.writeInt16LE(index * 128, 44);
     return {name: 'kit/' + sample.path, data, method: index % 2 ? 0 : 8, descriptor: index % 3 === 0};
   });
-  const preset = {mappings: mappings.reverse(), sounds};
+  const preset = {general: {name: 'Cpa_bbl_80_notorious_kit'}, mappings: mappings.reverse(), sounds};
   changePreset(preset);
   entries.unshift({name: 'kit/preset.json', data: JSON.stringify(preset), descriptor: true});
   entries.push({name: '__MACOSX/kit/._preset.json', data: 'irrelevant'});
   return entries;
 }
 
-test('returns complete pad-indexed WAVs, trim and linear gain from nested stored/deflated entries', async () => {
+test('extracts all eight synthetic WAVs from stored/deflated records with and without descriptors', async () => {
   const files = fixture();
-  const voices = await read(zip(files));
-  assert.deepEqual(voices.map(v => [v.note,v.name]), [
-    [36,'Kick'],[38,'Clap'],[42,'Closed Hat'],[46,'Shaker'],[39,'Percussion'],[50,'Synth'],[51,'Ride'],[45,'808']
-  ]);
-  for (const [i, voice] of voices.entries()) {
-    assert.ok(voice.bytes instanceof ArrayBuffer);
-    assert.deepEqual(Buffer.from(voice.bytes), files[i + 1].data);
-    assert.deepEqual([voice.start, voice.end, voice.volume], [i === 2 ? .1 : 0, i === 4 ? .6 : 1, i / 8]);
+  const {entries, extract} = zipEntries(new Uint8Array(await zip(files).arrayBuffer()));
+  assert.equal(entries.size, filenames.length + 1);
+  for (const file of files.slice(1, 9)) {
+    const bytes = await extract(entries.get(file.name), 1024);
+    assert.deepEqual(Buffer.from(bytes), file.data);
+  }
+  // Correct filenames and intact CRCs cannot make unrelated audio pass.
+  await assert.rejects(read(zip(files)), /WAV differs from the original Notorious Kit/);
+});
+
+test('WebKit fallback agrees with SHA-256 across single/multiple blocks and padding boundaries', () => {
+  for (const length of [0, 1, 46, 55, 56, 63, 64, 65, 119, 120, 2048, 98231]) {
+    const bytes = Buffer.from(Array.from({length}, (_, i) => (i * 13 + 7) % 256));
+    assert.equal(portableSha256(bytes), createHash('sha256').update(bytes).digest('hex'));
   }
 });
 
 test('rejects incompatible pad roles, missing samples, invalid indices and trim/gain before activating any voice', async () => {
   const check = async (edit, message) => assert.rejects(read(zip(fixture(edit))), message);
-  await check(p => p.mappings[0].sample.path = 'samples/kick.wav', /pad layout/);
-  await check(p => p.mappings[5].sample.path = 'samples/open_hihat.wav', /pad layout/);
-  await check(p => p.mappings[0].sample.path = 'samples/missing-808.wav', /missing/);
+  await check(p => p.general.name = 'other_kit', /Choose the original Notorious Kit/);
+  await check(p => p.mappings[0].sample.path = 'samples/' + filenames[0], /original Notorious Kit sample/);
+  await check(p => p.mappings[5].sample.path = 'samples/open_hihat.wav', /original Notorious Kit sample/);
+  await check(p => p.mappings[0].sample.path = 'missing/' + filenames[7], /missing/);
   await check(p => p.mappings[0].sample.path = '../samples/808.wav', /invalid file path/);
   await check(p => p.mappings[0].index = 7, /eight numbered pads/);
   await check(p => p.sounds.pop(), /eight numbered pads/);
@@ -103,10 +112,10 @@ test('rejects bad archives and ambiguous presets without exposing content in err
   await assert.rejects(read(zip([...files, {name:'../unsafe',data:'x'}])), /invalid file path/);
   await assert.rejects(read(zip([{...files[0], data:'bad JSON'}])), /could not be read/);
   await assert.rejects(read(zip([{...files[0], method:99}])), /unsupported compression/);
-  await assert.rejects(read(zip(files.map((f,i) => i === 2 ? {...f, wrongCrc:true} : f))), /damaged/);
-  await assert.rejects(read(zip(files.map((f,i) => i === 2 ? {...f, data:'invalid'} : f))), /not a WAV/);
-  await assert.rejects(read(zip(files.map((f,i) => i === 2 ? {...f, declaredSize:2} : f))), /incomplete or invalid/);
-  await assert.rejects(read(zip(files.map((f,i) => i === 2 ? {...f, declaredSize:13 * 1024 * 1024} : f))), /supported size/);
+  await assert.rejects(read(zip(files.map((f,i) => i === 1 ? {...f, wrongCrc:true} : f))), /damaged/);
+  await assert.rejects(read(zip(files.map((f,i) => i === 1 ? {...f, data:'invalid'} : f))), /not a WAV/);
+  await assert.rejects(read(zip(files.map((f,i) => i === 1 ? {...f, declaredSize:2} : f))), /incomplete or invalid/);
+  await assert.rejects(read(zip(files.map((f,i) => i === 1 ? {...f, declaredSize:13 * 1024 * 1024} : f))), /supported size/);
   await assert.rejects(read(new Blob([Buffer.alloc(32)])), /incomplete or invalid/);
   await assert.rejects(read({size:65 * 1024 * 1024, arrayBuffer(){ throw Error('should not read'); }}), /64 MiB/);
 });

@@ -1,14 +1,43 @@
 #include <juce_gui_extra/juce_gui_extra.h>
 #include <BinaryData.h>
+#include <cstring>
 
 namespace
 {
 using Browser = juce::WebBrowserComponent;
 
+std::optional<Browser::Resource> localKitArchive()
+{
+    auto archive = juce::File::getSpecialLocation(juce::File::userHomeDirectory)
+                       .getChildFile("Downloads").getChildFile("CPA_BBL_80_Notorious_Kit.zip");
+    const auto overridePath = juce::SystemStats::getEnvironmentVariable("BEAT_ENTRY_KIT_PATH", {});
+    if (overridePath.isNotEmpty())
+    {
+        if (!juce::File::isAbsolutePath(overridePath))
+            return std::nullopt;
+        archive = juce::File(overridePath);
+    }
+
+    constexpr auto maxBytes = 64 * 1024 * 1024;
+    const auto size = archive.getSize();
+    if (size < 22 || size > maxBytes)
+        return std::nullopt;
+    juce::FileInputStream input(archive);
+    if (!input.openedOk() || input.getTotalLength() != size)
+        return std::nullopt;
+    std::vector<std::byte> bytes(static_cast<std::size_t>(size));
+    if (input.read(bytes.data(), static_cast<int>(size)) != size
+        || std::memcmp(bytes.data(), "PK\x03\x04", 4) != 0)
+        return std::nullopt;
+    return Browser::Resource{std::move(bytes), "application/zip"};
+}
+
 std::optional<Browser::Resource> loadResource(const juce::String& requestPath)
 {
     // WebView2 includes the query in a resource request; WebKit supplies the path.
     const auto path = requestPath.upToFirstOccurrenceOf("?", false, false);
+    if (path == "/local-notorious-kit.zip")
+        return localKitArchive();
     struct Asset
     {
         const char* path;
@@ -41,17 +70,7 @@ std::optional<Browser::Resource> loadResource(const juce::String& requestPath)
         {"/candidates.css", "text/css", BinaryData::candidates_css, BinaryData::candidates_cssSize},
         {"/inpaint.css", "text/css", BinaryData::inpaint_css, BinaryData::inpaint_cssSize},
         {"/audio/drums.js", "text/javascript", BinaryData::drums_js, BinaryData::drums_jsSize},
-        {"/audio/midi-input.js", "text/javascript", BinaryData::midiinput_js, BinaryData::midiinput_jsSize},
-        {"/audio/kick.wav", "audio/wav", BinaryData::kick_wav, BinaryData::kick_wavSize},
-        {"/audio/snare.wav", "audio/wav", BinaryData::snare_wav, BinaryData::snare_wavSize},
-        {"/audio/soft-snare.wav", "audio/wav", BinaryData::softsnare_wav, BinaryData::softsnare_wavSize},
-        {"/audio/hat.wav", "audio/wav", BinaryData::hat_wav, BinaryData::hat_wavSize},
-        {"/audio/soft-hat.wav", "audio/wav", BinaryData::softhat_wav, BinaryData::softhat_wavSize},
-        {"/audio/open-hat.wav", "audio/wav", BinaryData::openhat_wav, BinaryData::openhat_wavSize},
-        {"/audio/clap.wav", "audio/wav", BinaryData::clap_wav, BinaryData::clap_wavSize},
-        {"/audio/low-tom.wav", "audio/wav", BinaryData::lowtom_wav, BinaryData::lowtom_wavSize},
-        {"/audio/high-tom.wav", "audio/wav", BinaryData::hightom_wav, BinaryData::hightom_wavSize},
-        {"/audio/ride.wav", "audio/wav", BinaryData::ride_wav, BinaryData::ride_wavSize}
+        {"/audio/midi-input.js", "text/javascript", BinaryData::midiinput_js, BinaryData::midiinput_jsSize}
     };
 
     for (const auto& asset : assets)

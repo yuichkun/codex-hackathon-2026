@@ -6,7 +6,6 @@
 }
 .inpaint[hidden], .inpaint [hidden] { display: none; }
 .inpaint-tools { display: flex; align-items: center; gap: 3px; margin-bottom: 8px; }
-.inpaint-sample-status { margin: 0 0 8px; font: 13px system-ui, sans-serif; }
 .inpaint-tools button, .inpaint-lane-key {
   display: grid;
   place-items: center;
@@ -53,7 +52,7 @@
 }
 .inpaint-lane-key:last-of-type { border-bottom: none; }
 @media (hover: hover) {
-  .inpaint-lane-key:hover, .inpaint-tools button:enabled:not([aria-pressed="true"]):hover { background: #eeeeeb; }
+  .inpaint-tools button:enabled:not([aria-pressed="true"]):hover { background: #eeeeeb; }
 }
 .inpaint-viewport { overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; }
 .inpaint-grid {
