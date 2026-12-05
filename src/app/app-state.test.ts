@@ -203,6 +203,85 @@ describe('app-state', () => {
     }
   });
 
+  it('auditions, applies and undoes every groove after shortening it through a held input note', async () => {
+    const host = createBrowserHost();
+    const song = structuredClone(demoProject);
+    const input = song.tracks[0]!.regions[0]!;
+    if (input.kind !== 'notes') throw new Error('Expected a note region');
+    input.notes = [
+      {
+        id: 'n1',
+        pitch: 45,
+        start: PPQ / 2,
+        length: 2 * PPQ,
+        startOffset: 7,
+        lengthOffset: -13,
+        velocity: 87,
+      },
+    ];
+    song.tracks = [song.tracks[0]!];
+    await host.storage.saveProject(song.name, song);
+    const engine = recordingEngine('fake');
+    const app = createAppState(host, () => engine.connection);
+    try {
+      await app.loaded;
+      await vi.waitFor(() =>
+        expect(app.skills.value.some(({ name }) => name === 'drum-groove')).toBe(true),
+      );
+      app.placeSkill('drum-groove');
+      const groove = app.focusedRegion.value!.id;
+      await vi.waitFor(() => expect(app.focusedRegion.value!.notes[0]?.length).toBe(2 * PPQ));
+      const resize = app.commit({
+        author: { kind: 'human' },
+        ops: [{ op: 'setRegion', region: groove, length: PPQ }],
+      });
+      expect(resize.ok).toBe(true);
+      await vi.waitFor(() => expect(app.focusedRegion.value!.notes[0]?.length).toBe(PPQ / 2));
+      const original = app.focusedRegion.value!;
+      const steps = app.history.value.length;
+      for (const [x, y, label] of [
+        [0.5, 0.5, 'Original input'],
+        [0, 0, 'Sparse jazz'],
+        [1, 0, 'Dense jazz'],
+        [0, 1, 'Sparse metal'],
+        [1, 1, 'Dense metal'],
+      ] as const) {
+        await app.previewDrumGroove([x, y]);
+        expect(app.drumPreview.value).toEqual([x, y]);
+        expect(app.history.value).toHaveLength(steps);
+        await vi.advanceTimersByTimeAsync(16);
+        expect(
+          engine
+            .plans()
+            .at(-1)!
+            .tracks[0]!.notes.find(({ pitch }) => pitch === 45),
+        ).toEqual({
+          pitch: 45,
+          start: PPQ / 2 + 7,
+          length: PPQ / 2 - 7,
+          velocity: 87,
+        });
+        app.applyDrumPreview();
+        await vi.waitFor(() => expect(app.focusedSkillStatus.value?.note).toBe(label));
+        const notes = app.focusedRegion.value!.notes;
+        expect(notes.find(({ pitch }) => pitch === 45)).toMatchObject({
+          start: PPQ / 2,
+          length: PPQ / 2,
+          startOffset: 7,
+          lengthOffset: -7,
+          velocity: 87,
+        });
+        expect(notes.every(({ start, length }) => start + length <= PPQ)).toBe(true);
+        expect(app.history.value).toHaveLength(steps + 1);
+        expect(app.undo()).toBe(true);
+        expect(app.focusedRegion.value).toEqual(original);
+      }
+      expect(app.project.value.tracks[0]!.regions[0]).toEqual({ ...input, mute: true });
+    } finally {
+      app.dispose();
+    }
+  });
+
   it('inherits only controllers inside the groove and restores material edits and placement with Undo', async () => {
     const host = createBrowserHost();
     const song = structuredClone(demoProject);

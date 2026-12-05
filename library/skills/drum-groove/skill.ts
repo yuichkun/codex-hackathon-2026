@@ -12,6 +12,20 @@ function onset(note: SkillNote): number {
   return note.start + (note.startOffset ?? 0);
 }
 
+// A resized skill can be shorter than its material. Fit the written note to the
+// new ending while preserving the audible portion of an early or staccato hit.
+function fitToEnd(note: SkillNote, end: number): SkillNote {
+  const length = Math.min(note.length, end - note.start);
+  if (length === note.length) return { ...note };
+  const gate = Math.max(1, Math.min(note.length + (note.lengthOffset ?? 0), end - onset(note)));
+  const lengthOffset = gate - length;
+  return {
+    ...note,
+    length,
+    ...(lengthOffset !== 0 || note.lengthOffset !== undefined ? { lengthOffset } : {}),
+  };
+}
+
 // Find repeated written timekeeping across this bar. A lone pickup does not
 // become part of a quarter-note clock simply because it sits on an eighth.
 function writtenClock(source: SkillNote[], end: number, beat: number): Set<SkillNote> {
@@ -94,7 +108,7 @@ export default defineSkill({
     const [density, style] = values.xy;
     const source = material.flat().filter((n) => n.start >= 0 && n.start < range.length);
     if (Math.abs(density - 0.5) <= 0.025 && Math.abs(style - 0.5) <= 0.025) {
-      return { notes: source.map((n) => ({ ...n })), note: 'Original input' };
+      return { notes: source.map((hit) => fitToEnd(hit, range.length)), note: 'Original input' };
     }
 
     const jazz = style < 0.5;
@@ -113,7 +127,9 @@ export default defineSkill({
         !hit.startOffset &&
         !hit.lengthOffset &&
         (hit.velocity === undefined || hit.velocity === 96);
-      notes.push(plainKick ? { ...hit, velocity: jazz ? 66 : 112 } : { ...hit });
+      const kept = fitToEnd(hit, range.length);
+      if (plainKick) kept.velocity = jazz ? 66 : 112;
+      notes.push(kept);
       occupied.add(`${hit.start}:${hit.pitch}`);
       occupied.add(`${hit.start + (hit.startOffset ?? 0)}:${hit.pitch}`);
     }

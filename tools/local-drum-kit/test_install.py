@@ -80,6 +80,15 @@ class InstallerTest(unittest.TestCase):
             install(self.archive, self.destination)
         self.assertEqual(self.destination.read_text(), "keep")
 
+    def test_quiet_pad_is_accepted_by_manifest_and_sfz(self):
+        self.sounds[0]["volume"] = 1e-9
+        self.write_archive()
+        manifest = json.loads(install(self.archive, self.destination).read_text())
+        self.assertEqual(manifest["pads"][0]["gainDb"], -160.0)
+        sfz = (self.destination / "kit.sfz").read_text().splitlines()
+        self.assertIn("volume=-160.0000000 ", sfz[0])
+        self.assertEqual((self.destination / "pad-36.wav").read_bytes(), stereo_wav())
+
     def test_concurrent_publisher_never_clobbers_first(self):
         self.write_archive()
         with ThreadPoolExecutor(max_workers=2) as pool:

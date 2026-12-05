@@ -166,6 +166,43 @@ it('thins a saturated 32nd-note performance but carries the main hits and their 
   expect(data.material).toEqual(original);
 });
 
+it('fits crossing material to the new end while keeping its audible expression in all five positions', () => {
+  const shortGate = {
+    pitch: 45,
+    start: 0,
+    length: 2 * beat,
+    velocity: 71,
+    startOffset: 11,
+    lengthOffset: -1700,
+  };
+  const earlyHit = { pitch: 50, start: 480, length: beat, velocity: 85, startOffset: -20 };
+  const outside = { pitch: 46, start: beat, length: 120, velocity: 66 };
+  const material = [shortGate, earlyHit, outside];
+  const original = structuredClone(material);
+  const positions: [number, number][] = [
+    [0.5, 0.5],
+    [0, 0],
+    [1, 0],
+    [0, 1],
+    [1, 1],
+  ];
+  for (const xy of positions) {
+    const { notes } = skill.generate(input(xy, material, beat));
+    const kept = notes.find((n) => n.pitch === 45)!;
+    expect(kept).toMatchObject({ start: 0, length: beat, velocity: 71, startOffset: 11 });
+    expect(kept.length + kept.lengthOffset!).toBe(shortGate.length + shortGate.lengthOffset);
+    expect(notes.find((n) => n.pitch === 50)).toEqual({
+      ...earlyHit,
+      length: 480,
+      lengthOffset: 20,
+    });
+    expect(notes.some((n) => n.pitch === 46)).toBe(false);
+    expect(notes.every((n) => n.start + n.length <= beat)).toBe(true);
+  }
+  expect(material).toEqual(original);
+  expect(skill.generate(input([0.5, 0.5], material, bar)).notes).toEqual(original);
+});
+
 it('stays inside a partial bar at a different meter and stops on its boundary', () => {
   const data = input([1, 0], [], 1120);
   data.context.meter = { numerator: 3, denominator: 8 };

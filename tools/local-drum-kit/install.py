@@ -136,7 +136,8 @@ def unpack(archive, stage, destination):
         end = round(fraction(sample.get("end")) * frames)
         require(0 <= start < end <= frames, "Sample trim contains no frames.")
         volume = fraction(sounds[index].get("volume"))
-        gain = 20 * math.log10(volume) if volume > 0 else -144.0
+        # Keep positive pad gains within the manifest reader's finite range.
+        gain = max(-160.0, 20 * math.log10(volume)) if volume > 0 else -144.0
         name = f"pad-{pitch}.wav"
         (stage / name).write_bytes(data)
         pads.append({"pitch": pitch, "file": str(destination / name), "offsetSec": start / rate,
