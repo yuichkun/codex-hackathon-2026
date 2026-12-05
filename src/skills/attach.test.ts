@@ -7,8 +7,8 @@ import { createStore } from '../core/store.ts';
 import type { BuiltSkill, HostSkills } from '../host/api.ts';
 import { attachSkills } from './attach.ts';
 import type { SkillInputData } from './input.ts';
-import { number, type SkillOutput } from './kit.ts';
-import type { SkillRuntime } from './runtime.ts';
+import { defineSkill, number, pitch, type SkillOutput } from './kit.ts';
+import { createSkillRuntime, type SkillRuntime } from './runtime.ts';
 
 const built = { name: 'pulse', builtAt: 1, code: 'first build' };
 const description = {
@@ -97,6 +97,75 @@ describe('attached skills', () => {
     await settle();
     expect(region()).toEqual(after);
     expect(runs).toHaveLength(2);
+  });
+
+  it('restores the second beat when a meter edit overtakes a skill pitch change', async () => {
+    const store = createStore();
+    const runtime = createSkillRuntime();
+    const rule = defineSkill({
+      title: 'Two beats',
+      description: 'Play the selected pitch on the first two beats.',
+      controls: { pitch: pitch({ label: 'Pitch', default: 60 }) },
+      generate({ values, context: { beatTicks } }) {
+        return {
+          notes: [0, beatTicks].map((start) => ({ pitch: values.pitch, start, length: beatTicks })),
+          controllers: [{ at: beatTicks, controller: 64, value: 127 }],
+        };
+      },
+    });
+    const attachment = attachSkills(store, runtime, {
+      list: async () => [{ name: 'pulse', builtAt: 1, load: async () => rule }],
+      onChange: () => () => {},
+      libraryPath: async () => '',
+    });
+    const edit = (...ops: Op[]) =>
+      expect(store.commit({ author: { kind: 'human' }, ops }).ok).toBe(true);
+    const region = () => {
+      const item = store.project.tracks[0]?.regions[0];
+      if (item?.kind !== 'notes') throw new Error('Expected the skill region.');
+      return item;
+    };
+    try {
+      await attachment.ready;
+      edit(
+        { op: 'addTrack' },
+        { op: 'placeSkill', track: 't1', skill: 'pulse', start: 0, length: 4 * PPQ },
+      );
+      await settle();
+      const initial = region();
+      expect(initial.notes[1]).toMatchObject({ pitch: 60, start: 960 });
+
+      // Change the meter before the new pitch has finished generating in 4/4.
+      edit({ op: 'setSkill', region: 'r1', values: { pitch: 67 } });
+      edit({ op: 'setProject', meter: { numerator: 6, denominator: 8 } });
+      await settle();
+      const sixEight = region();
+      const steps = store.history;
+      expect(steps).toHaveLength(3);
+      expect(sixEight.notes[1]).toMatchObject({ pitch: 67, start: 480 });
+      expect(sixEight.controllers[0]?.at).toBe(480);
+
+      expect(store.undo()).toBe(true);
+      await settle();
+      const fourFour = region();
+      expect(store.project.meter).toEqual({ numerator: 4, denominator: 4 });
+      expect(fourFour.source).toMatchObject({ values: { pitch: 67 } });
+      expect(fourFour.notes[1]).toMatchObject({ pitch: 67, start: 960 });
+      expect(fourFour.controllers[0]?.at).toBe(960);
+      expect(store.history).toEqual(steps.slice(0, -1));
+
+      expect(store.undo()).toBe(true);
+      expect(region()).toEqual(initial);
+      expect(store.redo()).toBe(true);
+      expect(region()).toEqual(fourFour);
+      expect(store.redo()).toBe(true);
+      await settle();
+      expect(store.project.meter).toEqual({ numerator: 6, denominator: 8 });
+      expect(region()).toEqual(sixEight);
+      expect(store.history).toEqual(steps);
+    } finally {
+      attachment.dispose();
+    }
   });
 
   it('reruns an unfinished placement on redo after discarding its first result', async () => {
