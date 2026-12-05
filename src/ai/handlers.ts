@@ -5,7 +5,7 @@ import type { ControlValue, Session } from '../core/schema.ts';
 import { quartersToTicks } from '../core/time.ts';
 import type { EngineConnection, EngineEvent } from '../engine/protocol.ts';
 import { convertOp, readControlValues } from './convert.ts';
-import { describeProject, describeRegion } from './describe.ts';
+import { audioQuarters, describeProject, describeRegion } from './describe.ts';
 import { TOOLS, type RunTool, type ToolResult } from './tools.ts';
 
 export interface ToolSkills {
@@ -82,9 +82,12 @@ function applyOps(store: Store, input: Input, agent: string): ToolResult {
   const label = stringField(input.label, 'label');
   if (!Array.isArray(input.ops) || !input.ops.length) return failure('Provide at least one op.');
   const ops: Op[] = [];
+  let tempoBpm = store.project.tempoBpm;
   for (const [index, raw] of input.ops.entries()) {
     try {
-      ops.push(convertOp(raw));
+      const op = convertOp(raw, tempoBpm);
+      ops.push(op);
+      if (op.op === 'setProject' && op.tempoBpm !== undefined) tempoBpm = op.tempoBpm;
     } catch (error) {
       return failure(`Op ${index + 1}: ${message(error)}`);
     }
@@ -207,6 +210,7 @@ export function createToolHandlers(deps: ToolDependencies): RunTool {
           const start = time(input.start, 'start');
           const length = time(input.length, 'length', true);
           const tracks = 'tracks' in input ? ids(input.tracks, 'tracks') : undefined;
+          const tempoBpm = store.project.tempoBpm;
           const result = await engine().request<Reply<'rendered'>>({
             cmd: 'render',
             id: nextRequestId++,
@@ -217,7 +221,7 @@ export function createToolHandlers(deps: ToolDependencies): RunTool {
             file: '',
           });
           return success(
-            `peak ${result.peakDb.toFixed(1)} dB, ${result.peakDb >= 0 ? 'clipping' : 'no clipping'}, average ${result.rmsDb.toFixed(1)} dB, ${result.seconds} s.`,
+            `peak ${result.peakDb.toFixed(1)} dB, ${result.peakDb >= 0 ? 'clipping' : 'no clipping'}, average ${result.rmsDb.toFixed(1)} dB, measured length ${audioQuarters(result.seconds, tempoBpm)} quarter notes.`,
           );
         }
         case 'list_skills':

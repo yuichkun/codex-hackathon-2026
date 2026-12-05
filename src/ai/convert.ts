@@ -1,8 +1,8 @@
 // Read one operation in the AI's units and return an independent, typed store intent.
 // The store validates project-dependent rules and allocates IDs when it commits the transaction.
 import type { Op } from '../core/ops.ts';
-import type { ControlValue, LineTarget } from '../core/schema.ts';
-import { parsePitch, quartersToTicks } from '../core/time.ts';
+import { PPQ, type ControlValue, type LineTarget } from '../core/schema.ts';
+import { parsePitch, quartersToTicks, ticksToSeconds } from '../core/time.ts';
 
 type Reader<T> = (value: unknown, path: string) => T;
 type Fields = Record<string, Reader<unknown>>;
@@ -197,11 +197,32 @@ const operations = {
   relinkSkill: object(region),
 } satisfies OpReaders;
 
+function audioSeconds(quarters: number, tempoBpm: number, path: string): number {
+  if (!Number.isFinite(tempoBpm) || tempoBpm <= 0) return invalid('Tempo', 'positive and finite');
+  // An audio file can start between ticks. Scale by one quarter's duration without rounding.
+  const seconds = quarters * ticksToSeconds(PPQ, tempoBpm);
+  return Number.isFinite(seconds) ? seconds : invalid(path, 'a representable duration in quarters');
+}
+
 /** Throws one actionable sentence on a malformed intent, before anything reaches the store. */
-export function convertOp(input: unknown): Op {
+export function convertOp(input: unknown, tempoBpm: number): Op {
   const { op, ...fields } = record(input, 'Operation');
   if (typeof op !== 'string') return invalid('Operation.op', 'an operation name');
   if (!Object.hasOwn(operations, op)) throw new Error(`Unknown operation "${op}".`);
   // The lookup and the discriminant use the same name, validated by OpReaders above.
-  return { op, ...operations[op as OpName](fields, op) } as Op;
+  const intent = { op, ...operations[op as OpName](fields, op) } as Op;
+  if (intent.op === 'addAudioRegion') {
+    intent.audio.durationSec = audioSeconds(
+      intent.audio.durationSec,
+      tempoBpm,
+      'audio.durationSec',
+    );
+  }
+  if (
+    (intent.op === 'addAudioRegion' || intent.op === 'setRegion') &&
+    intent.offsetSec !== undefined
+  ) {
+    intent.offsetSec = audioSeconds(intent.offsetSec, tempoBpm, 'offsetSec');
+  }
+  return intent;
 }

@@ -1,5 +1,6 @@
 // Text read by the AI's project and region tools. Timeline positions use quarter notes.
 // The project overview omits note detail; opening a region shows its complete editable content.
+import { PPQ } from '../core/schema.ts';
 import type {
   LineTarget,
   PluginSlot,
@@ -9,7 +10,13 @@ import type {
   Session,
   Ticks,
 } from '../core/schema.ts';
-import { pitchName, secondsToTicks, ticksToQuarters } from '../core/time.ts';
+import { pitchName, ticksToQuarters, ticksToSeconds } from '../core/time.ts';
+
+/** File and rendered times are continuous: preserve fractions smaller than one project tick. */
+export function audioQuarters(seconds: number, tempoBpm: number): number {
+  const secondsPerQuarter = ticksToSeconds(PPQ, tempoBpm);
+  return Number((seconds / secondsPerQuarter).toPrecision(15));
+}
 
 function quarters(ticks: Ticks): number {
   // Four decimals distinguish every tick at 960 PPQ and round-trip through quartersToTicks.
@@ -104,8 +111,8 @@ export function describeRegion(project: Project, regionId: RegionId): string {
     }
 
     if (region.kind === 'audio') {
-      const fileOffset = quarters(secondsToTicks(region.offsetSec, project.tempoBpm));
-      const fileLength = quarters(secondsToTicks(region.audio.durationSec, project.tempoBpm));
+      const fileOffset = audioQuarters(region.offsetSec, project.tempoBpm);
+      const fileLength = audioQuarters(region.audio.durationSec, project.tempoBpm);
       lines.push(
         `File ${JSON.stringify(region.audio.file)}, gain ${region.gainDb} dB, file offset ${fileOffset}, file length ${fileLength}`,
       );

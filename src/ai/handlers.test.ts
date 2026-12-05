@@ -79,6 +79,83 @@ describe('page tools', () => {
     expect(result.text).toContain('r3');
   });
 
+  it('can apply audio times read from get_region at the project tempo', async () => {
+    const { store, call } = setup();
+    const file = 'audio/piano.wav';
+    store.project.tracks[0]!.regions.push({
+      id: 'r3',
+      kind: 'audio',
+      source: { kind: 'manual' },
+      start: 0,
+      length: 3 * PPQ,
+      mute: false,
+      audio: { file, durationSec: 2.4 },
+      offsetSec: 0.6,
+      gainDb: -6,
+    });
+    const description = await call('get_region', { region: 'r3' });
+    expect(description.ok).toBe(true);
+    const offset = Number(/file offset ([\d.]+)/i.exec(description.text)?.[1]);
+    const duration = Number(/file length ([\d.]+)/i.exec(description.text)?.[1]);
+    expect([offset, duration]).toEqual([1, 4]);
+
+    store.commit.mockReturnValue({ ok: true, project: store.project, created: [null, 'r4'] });
+    const result = await call('apply_ops', {
+      label: 'Reuse the audio excerpt',
+      ops: [
+        { op: 'setRegion', region: 'r3', offsetSec: offset },
+        {
+          op: 'addAudioRegion',
+          track: 't1',
+          start: 4,
+          audio: { file, durationSec: duration },
+          offsetSec: offset,
+        },
+      ],
+    });
+    expect(result.ok).toBe(true);
+    expect(store.commit.mock.calls[0]?.[0].ops).toEqual([
+      { op: 'setRegion', region: 'r3', offsetSec: 0.6 },
+      {
+        op: 'addAudioRegion',
+        track: 't1',
+        start: 4 * PPQ,
+        audio: { file, durationSec: 2.4 },
+        offsetSec: 0.6,
+      },
+    ]);
+  });
+
+  it('uses the tempo in effect at each audio edit within a single transaction', async () => {
+    const { store, call } = setup();
+    store.commit.mockReturnValue({ ok: true, project: store.project, created: ['r3', null, null] });
+    const result = await call('apply_ops', {
+      label: 'Change tempo and move the sample offset',
+      ops: [
+        {
+          op: 'addAudioRegion',
+          track: 't1',
+          start: 0,
+          audio: { file: 'audio/piano.wav', durationSec: 4 },
+        },
+        { op: 'setProject', tempoBpm: 120 },
+        { op: 'setRegion', region: 'r3', offsetSec: 1 },
+      ],
+    });
+    expect(result.ok).toBe(true);
+    expect(store.commit).toHaveBeenCalledTimes(1);
+    expect(store.commit.mock.calls[0]?.[0].ops).toEqual([
+      {
+        op: 'addAudioRegion',
+        track: 't1',
+        start: 0,
+        audio: { file: 'audio/piano.wav', durationSec: 2.4 },
+      },
+      { op: 'setProject', tempoBpm: 120 },
+      { op: 'setRegion', region: 'r3', offsetSec: 0.5 },
+    ]);
+  });
+
   it('identifies an invalid second op before committing the first', async () => {
     const { store, call } = setup();
     const result = await call('apply_ops', {
@@ -220,7 +297,7 @@ describe('page tools', () => {
       call('listen', { start: 0, length: 2 }),
     ]);
     expect(quiet.ok).toBe(true);
-    for (const value of ['-3.2', '-14.5', '1.2', 'no clipping'])
+    for (const value of ['-3.2', '-14.5', '2 quarter notes', 'no clipping'])
       expect(quiet.text.toLowerCase()).toContain(value);
     expect(loud.ok).toBe(true);
     expect(loud.text).toMatch(/clip/i);
@@ -236,6 +313,25 @@ describe('page tools', () => {
     expect(second).toMatchObject({ cmd: 'render', start: 0, length: PPQ * 2, file: '' });
     expect(second?.cmd === 'render' && second.tracks).toBeUndefined();
     expect(first?.id).not.toEqual(second?.id);
+  });
+
+  it('reports measured duration in quarter notes using the tempo when rendering began', async () => {
+    const { store, engine, call } = setup();
+    engine.request.mockResolvedValue({
+      ev: 'rendered',
+      re: 1,
+      file: '',
+      peakDb: -3,
+      rmsDb: -10,
+      seconds: 2.4,
+    });
+    // Request more than the measured length so echoing the requested range cannot pass.
+    const listening = call('listen', { start: 0, length: 8 });
+    expect(engine.request).toHaveBeenCalledTimes(1);
+    store.project.tempoBpm = 120;
+    const result = await listening;
+    expect(result.ok).toBe(true);
+    expect(result.text).toMatch(/\b4 quarter notes\b/i);
   });
 
   it('delegates skill discovery, the guide and previewing to the library', async () => {
