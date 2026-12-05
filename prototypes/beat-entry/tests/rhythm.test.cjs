@@ -203,10 +203,9 @@ test('editing the last beat of bar four preserves the early pickup and rejects n
   browserWindow.beatPerformances = { getPatterns: () => [{ id: 'pickup-fixture', kind: 'fill', events: [bad, good] }] };
   t.after(() => { delete browserWindow.beatPerformances; });
   const inside = e => e.note === 38 && e.step >= 60 && e.step < 64
-    && e.step + e.offset >= 60 && e.step + e.offset < 64;
+    && e.step + (e.offset ?? 0) >= 60 && e.step + (e.offset ?? 0) < 64;
   const result = rhythm.inpaint(source, { start: 60, end: 64, notes: [38] }, direction, 51);
-  const protectedEvents = source.filter(e => !inside(e));
-  for (const original of protectedEvents) assert.ok(result.some(e => JSON.stringify(e) === JSON.stringify(original)));
+  assert.deepEqual(result.filter(e => !inside(e)), source.filter(e => !inside(e)));
   const performed = result.filter(e => !source.some(old => JSON.stringify(old) === JSON.stringify(e)) && e.offset !== undefined);
   assert.deepEqual(performed, [{ ...good, step: 60 }]);
   assert.ok(performed.every(inside));
