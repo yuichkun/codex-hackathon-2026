@@ -76,17 +76,17 @@ export default defineSkill({
         const maxDelay = beat * value('maxDrift', at) * curveAt(values.shape, fraction);
         const voices = Math.min(6, Math.max(1, Math.round(value('copies', at))));
         const interval = Math.round(value('interval', at));
-        const base = Math.min(Math.round(at / grid) * grid, lastGrid);
+        const base = Math.round(at / grid) * grid;
         for (let voice = 0; voice < voices; voice++) {
           const pitch = source.pitch + voice * interval;
           if (pitch < 0 || pitch > 127) continue;
           const delay = Math.round((maxDelay * voice) / Math.max(1, voices - 1));
-          const start = base + Math.floor(delay / grid) * grid;
           const onset = at + (source.startOffset ?? 0) + delay;
           const release = onset + source.length + (source.lengthOffset ?? 0);
           const playedStart = Math.max(0, onset);
           const playedEnd = Math.min(range.length, release);
-          if (start >= range.length || playedEnd <= playedStart) continue;
+          if (playedEnd <= playedStart) continue;
+          const start = Math.min(base + Math.floor(delay / grid) * grid, lastGrid);
           const length = Math.min(source.length, range.length - start);
           notes.push({
             ...(pitch === source.pitch && source.spelling ? { spelling: source.spelling } : {}),

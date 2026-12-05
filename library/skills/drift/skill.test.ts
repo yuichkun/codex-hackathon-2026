@@ -104,6 +104,20 @@ describe('Drift', () => {
     ).toEqual(audible);
   });
 
+  it('keeps a delayed voice on the last grid line when its played tail overlaps the region', () => {
+    const model = input({ copies: 2, interval: 7, maxDrift: 0.5, shape: [1] });
+    model.range.length = 900;
+    model.material = [[{ pitch: 60, start: 480, length: 240, startOffset: -120 }]];
+
+    expect(drift.generate(model).notes).toMatchObject([
+      { pitch: 60, start: 480, length: 240, startOffset: -120, lengthOffset: 0 },
+      { pitch: 67, start: 720, length: 180, startOffset: 120, lengthOffset: -120 },
+    ]);
+
+    model.range.length = 840;
+    expect(drift.generate(model).notes.map((note) => note.pitch)).toEqual([60]);
+  });
+
   it('keeps written and played notes in a partial region and omits out-of-register copies', () => {
     const model = input({ copies: 3, interval: 12, maxDrift: 0.15, shape: [1] });
     model.range.length = 1761;
