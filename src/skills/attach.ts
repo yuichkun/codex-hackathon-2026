@@ -54,7 +54,7 @@ export function attachSkills(
   const catalog = new Map<string, SkillDescription>();
   const regions = new Map<RegionId, SkillRegionStatus>();
   const inputs = new Map<RegionId, unknown[]>();
-  const unfinished = new WeakMap<NoteRegion, unknown[]>();
+  const renderedInputs = new WeakMap<NoteRegion['notes'], unknown[]>();
   const listeners = new Set<() => void>();
   let disposed = false;
   let listed = false;
@@ -71,7 +71,6 @@ export function attachSkills(
     dependencies: unknown[],
   ) {
     const id = region.id;
-    unfinished.set(region, dependencies);
     try {
       const data = buildSkillInput(project, id, description.controls);
       const output = await runtime.run(name, data);
@@ -84,13 +83,17 @@ export function attachSkills(
         derived: true,
       });
       if (!result.ok) throw new Error(result.error.message);
+      // History shares these immutable notes across snapshots that kept the same output.
+      const written = result.project.tracks
+        .find((track) => track.id === data.context.track.id)
+        ?.regions.find((item) => item.id === id);
+      if (written?.kind === 'notes') renderedInputs.set(written.notes, dependencies);
       if (inputs.get(id) !== dependencies) return;
       regions.set(id, { note: output.note });
     } catch (reason) {
       if (inputs.get(id) !== dependencies) return;
       regions.set(id, { error: errorText(reason) });
     }
-    unfinished.delete(region);
     notify();
   }
 
@@ -143,7 +146,7 @@ export function attachSkills(
         if (
           !error &&
           build?.description &&
-          (!restoring || sameInputs(unfinished.get(region), dependencies))
+          (!restoring || !sameInputs(renderedInputs.get(region.notes), dependencies))
         ) {
           void generate(project, region, source.skill, build.description, dependencies);
         }

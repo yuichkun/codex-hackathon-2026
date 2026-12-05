@@ -58,9 +58,9 @@ async function setup() {
   await attachment.ready;
   const place = () =>
     edit({ op: 'placeSkill', track: 't1', skill: 'pulse', start: 0, length: 4 * PPQ });
-  const region = () => {
-    const item = store.project.tracks[0]!.regions[0];
-    if (item?.kind !== 'notes') throw new Error('Expected the placed note region.');
+  const region = (index = 0) => {
+    const item = store.project.tracks[0]!.regions[index];
+    if (item?.kind !== 'notes') throw new Error('Expected a note region.');
     return item;
   };
   const rebuild = (build: BuiltSkill) => listeners.forEach((listener) => listener(build));
@@ -117,6 +117,49 @@ describe('attached skills', () => {
     await settle();
     expect(region().notes[0]?.pitch).toBe(72);
     expect(store.history).toHaveLength(2);
+  });
+
+  it('restores matching skill output when undo overtakes two material edits', async () => {
+    const { store, edit, runs, region } = await setup();
+    edit({
+      op: 'addNoteRegion',
+      track: 't1',
+      start: 0,
+      length: PPQ,
+      notes: [{ pitch: 60, start: 0, length: PPQ }],
+    });
+    edit({
+      op: 'placeSkill',
+      track: 't1',
+      skill: 'pulse',
+      start: 0,
+      length: PPQ,
+      material: ['r1'],
+    });
+    await settle();
+    runs[0]!.resolve(output(runs[0]!.input.material[0]![0]!.pitch));
+    await settle();
+    const originalNote = region(1).notes[0]!;
+    expect(originalNote.pitch).toBe(60);
+
+    for (const pitch of [62, 65]) {
+      edit({ op: 'setNotes', region: 'r1', notes: [{ id: region().notes[0]!.id, pitch }] });
+      await settle();
+    }
+    expect(runs.slice(1).map((run) => run.input.material[0]![0]!.pitch)).toEqual([62, 65]);
+    expect(store.undo()).toBe(true);
+    await settle();
+    expect(region().notes[0]?.pitch).toBe(62);
+
+    // Finish the newest run first so late results cannot hide a stale overwrite.
+    for (const run of runs.slice(1).reverse()) {
+      run.resolve(output(run.input.material[0]![0]!.pitch));
+    }
+    await settle();
+    expect(region(1).notes[0]?.pitch).toBe(62);
+    expect(store.undo()).toBe(true);
+    await settle();
+    expect(region(1).notes[0]).toEqual(originalNote);
   });
 
   it('uses changed material, curves and length and discards obsolete successes and errors', async () => {
