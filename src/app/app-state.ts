@@ -3,7 +3,13 @@
 import { computed, ref, shallowRef, triggerRef } from 'vue';
 import { demoProject } from '../core/fixtures.ts';
 import type { Transaction } from '../core/ops.ts';
-import { emptySession, type ControlValue, type CurvePoint } from '../core/schema.ts';
+import {
+  emptySession,
+  PPQ,
+  type ControlValue,
+  type CurvePoint,
+  type Session,
+} from '../core/schema.ts';
 import { createStore } from '../core/store.ts';
 import { createFakeEngine } from '../engine/fake/index.ts';
 import { compilePlan } from '../engine/plan.ts';
@@ -11,6 +17,7 @@ import type { EngineCommand, EngineConnection, EngineEvent } from '../engine/pro
 import type { HostApi } from '../host/api.ts';
 import { attachSkills } from '../skills/attach.ts';
 import { createSkillRuntime } from '../skills/runtime.ts';
+import { createRecording } from './record.ts';
 
 export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine) {
   const store = createStore(demoProject);
@@ -22,6 +29,7 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
   const canRedo = computed(() => redoCount.value > 0);
   const engineKind = ref<EngineConnection['kind'] | null>(null);
   const error = ref<string | null>(null);
+  const recordGrid = ref(PPQ / 4);
   const focusedTrack = computed(() =>
     project.value.tracks.find((track) =>
       track.regions.some((region) => region.id === session.value.focusedRegion),
@@ -65,6 +73,8 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
   let projectFolder: string | undefined;
   const pending: EngineCommand[] = [];
   const auditionTracks = new Map<number, string>();
+  let take: ReturnType<typeof createRecording> | undefined;
+  let stoppingTake = false;
 
   function showError(reason: unknown) {
     if (disposed) return;
@@ -134,7 +144,11 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
       } else if (event.ev === 'error') {
         if (target.kind === 'native' && engineKind.value === null) useFallback();
         else showError(event.message);
+      } else if (event.ev === 'midiIn') {
+        take?.midi(event);
       } else if (event.ev === 'position') {
+        if (event.playing) take?.position(event.ticks);
+        else if (take && (stoppingTake || store.session.playing)) finishRecording(event.ticks);
         store.setSession({ playhead: event.ticks, playing: event.playing });
       }
     }
@@ -191,7 +205,7 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
       if (!latest || disposed) return;
       const saved = await host.storage.loadProject(latest.name);
       // Don't overwrite a change made while the host was still reading.
-      if (!saved || disposed || store.project !== initial) return;
+      if (!saved || disposed || take || store.project !== initial) return;
       projectFolder = latest.name;
       store.load(saved);
       focusFirstRegion();
@@ -204,6 +218,75 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
     const result = store.commit(tx);
     if (!result.ok) showError(result.error.message);
     return result;
+  }
+
+  function finishRecording(ticks: number) {
+    if (!take) return;
+    const tx = take.finish(store.project, ticks);
+    if (!stoppingTake) send({ cmd: 'record', on: false });
+    take = undefined;
+    stoppingTake = false;
+    store.setSession({ recording: false });
+    if (!tx) return;
+    const result = commit(tx);
+    if (!result.ok) return;
+    const index = tx.ops.findIndex((op) => op.op === 'addNoteRegion');
+    const created = result.created[index];
+    const op = tx.ops[index];
+    if (created && op?.op === 'addNoteRegion' && op.track === store.session.armedTrack) {
+      store.setSession({
+        focusedRegion: created,
+        selection: { ...emptySession().selection, tracks: [op.track], regions: [created] },
+      });
+    }
+  }
+
+  function stop() {
+    if (take && !stoppingTake) {
+      stoppingTake = true;
+      send({ cmd: 'record', on: false });
+    }
+    // The stopped position acknowledges the exact end of any held notes.
+    send({ cmd: 'stop' });
+  }
+
+  function record(on: boolean) {
+    if (!on) {
+      if (take) stop();
+      return;
+    }
+    if (take) return;
+    const { armedTrack, selection, playhead } = store.session;
+    const track = armedTrack ?? selection.tracks[0];
+    if (!track || !store.project.tracks.some((item) => item.id === track)) {
+      showError('Select a MIDI recording track first.');
+      return;
+    }
+    take = createRecording(track, playhead, store.project.loop, recordGrid.value);
+    store.setSession({ recording: true, armedTrack: track });
+    send({ cmd: 'record', on: true });
+    send({ cmd: 'play' });
+  }
+
+  function setSession(patch: Partial<Session>) {
+    const track = patch.armedTrack !== undefined ? patch.armedTrack : patch.selection?.tracks[0];
+    if (track !== undefined && track !== store.session.armedTrack) {
+      if (take) stop();
+      store.setSession({ ...patch, armedTrack: track });
+    } else {
+      store.setSession(patch);
+    }
+  }
+
+  function selectRecordTrack(id: string) {
+    const track = store.project.tracks.find((item) => item.id === id);
+    if (!track) return;
+    const region = track.regions.find((item) => item.kind === 'notes');
+    setSession({
+      armedTrack: id,
+      focusedRegion: region?.id ?? null,
+      selection: { ...emptySession().selection, tracks: [id], regions: region ? [region.id] : [] },
+    });
   }
 
   function placeSkill(name: string) {
@@ -306,6 +389,7 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
     attachment.value?.dispose();
     if (engine.kind === 'fake') engine.send({ cmd: 'quit' });
     else {
+      if (take) engine.send({ cmd: 'record', on: false });
       for (const [pitch, track] of auditionTracks) engine.send({ cmd: 'noteOff', track, pitch });
       engine.send({ cmd: 'stop' });
     }
@@ -326,20 +410,22 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
     error,
     canUndo,
     canRedo,
+    recordGrid,
     loaded,
     commit,
-    setSession: store.setSession,
+    setSession,
+    selectRecordTrack,
     undo: store.undo,
     redo: store.redo,
     save,
     audition,
     dispose,
     play: () => send({ cmd: 'play' }),
-    stop: () => send({ cmd: 'stop' }),
-    seek: (ticks: number) => send({ cmd: 'seek', ticks }),
-    record(on: boolean) {
-      send({ cmd: 'record', on });
-      store.setSession({ recording: on });
+    stop,
+    record,
+    seek(ticks: number) {
+      if (take) stop();
+      send({ cmd: 'seek', ticks });
     },
   };
 }
