@@ -11,7 +11,10 @@
 //     including tests and the cloud.
 // Code above the engine talks to an EngineConnection and must not care which one it is.
 //
-// On the wire (native engine): one JSON object per line, UTF-8, over a local TCP socket.
+// On the wire (native engine): one JSON object per line ("\n"), UTF-8, over a local TCP socket.
+// The host starts the engine with `--port <n>`; the engine listens on 127.0.0.1:<n> and the host
+// connects (retrying for a few seconds while the engine starts). The binary is
+// engine/dist/Engine.app/Contents/MacOS/Engine in the repository; ENGINE_BIN overrides it.
 // Do not change this file inside a feature task: ask (AGENTS.md, "Contracts").
 
 export const ENGINE_PROTOCOL = 1;

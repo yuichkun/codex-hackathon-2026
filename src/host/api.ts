@@ -34,8 +34,10 @@ export interface HostStorage {
 /** A skill as the host built it from <library>/skills/<name>/skill.ts. */
 export interface BuiltSkill {
   name: string;
-  /** One ES module with a default export; its import of 'kit' is left as it is for the runtime to supply. Absent when the build failed. */
+  /** One self-contained ES module (the kit is bundled in) whose default export is the Skill. Absent when the build failed. The runtime runs it in a Worker. */
   code?: string;
+  /** For a host that loads skills as modules instead of building them (the browser host): resolves to the Skill. The runtime then runs it in the page. */
+  load?: () => Promise<unknown>;
   /** Why the build failed. */
   error?: string;
   /** README.md, when there is one. */

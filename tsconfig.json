@@ -12,7 +12,10 @@
     "skipLibCheck": true,
     "isolatedModules": true,
     "lib": ["ES2023", "DOM", "DOM.Iterable", "WebWorker.ImportScripts"],
-    "types": ["node", "vite/client"]
+    "types": ["node", "vite/client"],
+    "paths": {
+      "kit": ["./src/skills/kit.ts"]
+    }
   },
   "include": [
     "src/**/*.ts",

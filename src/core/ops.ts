@@ -196,6 +196,12 @@ export interface Transaction {
    * notes it produced.
    */
   derived?: boolean;
+  /**
+   * One continuous gesture (dragging a note, a fader, a skill's control): every transaction that
+   * carries the same gesture id, one after another, is ONE step of undo. Each still applies at
+   * once, so the music follows the hand. Use a fresh id per gesture.
+   */
+  gesture?: string;
 }
 
 export interface OpError {
