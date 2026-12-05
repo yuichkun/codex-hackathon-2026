@@ -215,7 +215,15 @@ export async function watchSkills(
   return {
     list: async () => {
       if (watchError) throw watchError;
-      return [...catalog.values()].sort((a, b) => a.name.localeCompare(b.name));
+      // try_skill can arrive before the filesystem has even delivered the edit event.
+      // Build a fresh snapshot for this request; the watcher still publishes UI updates.
+      const names = await folderNames(root);
+      const current = await Promise.all(
+        names.map((name) => buildSkill(join(root, name), paths.repo)),
+      );
+      return current
+        .filter((skill) => skill.code !== undefined || skill.error !== undefined)
+        .sort((a, b) => a.name.localeCompare(b.name));
     },
     close,
   };

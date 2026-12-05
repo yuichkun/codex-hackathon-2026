@@ -7,8 +7,14 @@ import AutomationLane from './AutomationLane.vue';
 import TrackStrip from './TrackStrip.vue';
 import { automationLabel } from './automation.ts';
 
-const props = defineProps<{ track: Track; pixelsPerTick: number; width: number }>();
+const props = defineProps<{
+  track: Track;
+  selected: boolean;
+  pixelsPerTick: number;
+  width: number;
+}>();
 const emit = defineEmits<{
+  select: [];
   transaction: [transaction: Transaction];
   addRegion: [event: MouseEvent];
 }>();
@@ -65,7 +71,12 @@ function openController() {
 <template>
   <div class="track-row" :data-timeline-row="track.id">
     <div class="gutter">
-      <TrackStrip :track="track" @transaction="emit('transaction', $event)" />
+      <TrackStrip
+        :track="track"
+        :selected="selected"
+        @select="emit('select')"
+        @transaction="emit('transaction', $event)"
+      />
       <select class="targets" :aria-label="track.name + ' automation'" @change="choose">
         <option value="">Automation…</option>
         <option v-for="[id, target] in targets" :key="id" :value="id">
@@ -83,6 +94,7 @@ function openController() {
     <div
       class="lane"
       :aria-label="track.name + ' regions'"
+      @click.self="emit('select')"
       @dblclick.self="emit('addRegion', $event)"
     >
       <slot />
