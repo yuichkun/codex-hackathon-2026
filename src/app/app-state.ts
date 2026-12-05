@@ -65,10 +65,13 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
     const ids = new Set(scoreRegions.value.map((region) => region.id));
     if (ids.has(id)) ids.delete(id);
     else ids.add(id);
-    const parts = scoreParts.value.filter(({ region }) => ids.has(region.id));
-    const focus = store.session.focusedRegion;
+    selectScoreParts(scoreParts.value.filter(({ region }) => ids.has(region.id)));
+  }
+
+  function selectScoreParts(parts: typeof scoreParts.value) {
+    const focus = parts.find(({ region }) => region.id === store.session.focusedRegion) ?? parts[0];
     store.setSession({
-      focusedRegion: focus && ids.has(focus) ? focus : (parts[0]?.region.id ?? null),
+      focusedRegion: focus?.region.id ?? null,
       selection: {
         ...store.session.selection,
         regions: parts.map(({ region }) => region.id),
@@ -247,7 +250,14 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
     history.value = store.history;
     if (change.undone && change.step) {
       const focus = recordingFocus.get(change.step);
-      if (focus && store.session.focusedRegion === focus.created) store.setSession(focus.previous);
+      const { focusedRegion, selection } = store.session;
+      if (focus && (focusedRegion === focus.created || selection.regions.includes(focus.created))) {
+        const remaining = scoreParts.value.filter(({ region }) =>
+          selection.regions.includes(region.id),
+        );
+        if (remaining.length) selectScoreParts(remaining);
+        else if (focusedRegion === focus.created) store.setSession(focus.previous);
+      }
     }
     if (change.undone === true) redoCount.value++;
     else if (change.undone === false) redoCount.value = Math.max(0, redoCount.value - 1);
