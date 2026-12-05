@@ -99,9 +99,10 @@ test('coincident notes share an output ceiling and quiet samples retain their le
     return shaper.curve[left] + (shaper.curve[right] - shaper.curve[left]) * (index - left);
   }
   assert.ok(Math.abs(mixedPeak([0.42, 0.18, 0.05]) - 0.65) < 0.000001);
+  assert.ok(Math.abs(mixedPeak([0.8, 0, 0]) - 0.8) < 0.000001);
   for (const sign of [1, -1]) {
     const peak = sign * mixedPeak([sign * 0.9, sign * 0.85, sign * 0.6]);
-    assert.ok(peak > 0.85 && peak < 1);
+    assert.ok(peak > 0.81 && peak < 0.85);
   }
 });
 

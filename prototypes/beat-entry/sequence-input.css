@@ -1,13 +1,18 @@
 .sequence-dialog { max-height: calc(100% - 20px); overflow: auto; }
+.sequence-dialog[open]:has(.editor-panes:not([hidden])) { display: flex; flex-direction: column; }
+.sequence-dialog .candidate-strip, .sequence-dialog .editor-bar { flex: none; }
 .sequence-dialog .color-palette { display: none; }
 .sequence-dialog .editor-panes:not([hidden]) {
   grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
   height: auto;
-  min-height: clamp(220px, 35vh, 320px);
+  flex: 0 1 auto;
+  min-height: 0;
 }
 .sequence-input {
-  display: grid;
-  align-content: center;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 0;
   gap: 12px;
   min-width: 0;
   padding: clamp(12px, 1.8vw, 22px);
@@ -16,7 +21,8 @@
   font-family: system-ui, sans-serif;
 }
 .sequence-division-label {
-  justify-self: end;
+  align-self: flex-end;
+  flex: none;
   display: flex;
   align-items: center;
   gap: 7px;
@@ -37,6 +43,7 @@
   --cell-width: 27px;
   --lane-width: 74px;
   max-width: 100%;
+  min-height: 66px;
   max-height: min(370px, 54vh);
   max-height: min(370px, 54svh);
   overflow: auto;
@@ -78,6 +85,7 @@
   z-index: 1;
   height: 23px;
 }
+.sequence-number { z-index: 2; }
 .sequence-corner { z-index: 3; }
 .sequence-number {
   justify-content: center;
@@ -133,18 +141,18 @@
 .sequence-axis.axis-right { grid-area: 2 / 3; }
 
 @media (max-width: 760px) {
-  .sequence-dialog .editor-panes:not([hidden]) { grid-template-columns: minmax(0, 1fr); min-height: 0; }
+  .sequence-dialog .editor-panes:not([hidden]) { display: flex; flex-direction: column; }
   .sequence-input { gap: 3px; }
   .sequence-division { min-height: 34px; }
   .sequence-scroll {
     --cell-width: 34px;
     --lane-width: 68px;
-    max-height: clamp(110px, calc(100vh - 341px), 345px);
-    max-height: clamp(110px, calc(100svh - 341px), 345px);
+    max-height: 345px;
   }
   .sequence-cell { height: 38px; }
   .sequence-dialog .direction-pane {
     --pad-width: 88px;
+    flex: none;
     border: 0;
     border-top: 1px solid var(--line);
     gap: 3px 7px;

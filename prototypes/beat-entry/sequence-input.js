@@ -112,6 +112,22 @@
       }
     }
 
+    // Showing the live previews can resize the grid while a cell still has focus.
+    // Keep that cell clear of the pinned instrument names and step numbers.
+    function revealFocusedCell() {
+      const cell = document.activeElement;
+      if (!cell?.classList.contains('sequence-cell') || !matrix.contains(cell)) return;
+      const track = scroll.getBoundingClientRect();
+      const corner = matrix.firstElementChild.getBoundingClientRect();
+      const hit = cell.getBoundingClientRect();
+      const left = track.left + corner.width, top = track.top + corner.height;
+      if (hit.left < left) scroll.scrollLeft += hit.left - left;
+      else if (hit.right > track.left + scroll.clientWidth) scroll.scrollLeft += hit.right - track.left - scroll.clientWidth;
+      if (hit.top < top) scroll.scrollTop += hit.top - top;
+      else if (hit.bottom > track.top + scroll.clientHeight) scroll.scrollTop += hit.bottom - track.top - scroll.clientHeight;
+    }
+    new ResizeObserver(revealFocusedCell).observe(scroll);
+
     selector.addEventListener('change', () => {
       setDivision(selector.value);
       onDivisionChange?.(division);
@@ -122,6 +138,7 @@
       cells[focusIndex].tabIndex = -1;
       focusIndex = i;
       cells[focusIndex].tabIndex = 0;
+      revealFocusedCell();
     });
     matrix.addEventListener('click', event => {
       const cell = event.target.closest('.sequence-cell');

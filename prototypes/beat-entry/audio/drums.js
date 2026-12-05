@@ -21,13 +21,15 @@
       // Mix before limiting so a quiet hit stays linear, including its velocity.
       // The shaper input covers four full-scale voices in either direction.
       output = context.createWaveShaper();
-      const linearPeak = 0.85;
-      const knee = 1 - linearPeak;
+      // Leave space for intersample peaks when the device resamples bright cymbals.
+      const linearPeak = 0.81;
+      const ceiling = 0.85;
+      const knee = ceiling - linearPeak;
       const curve = new Float32Array(1025);
       for (let i = 0; i < curve.length; i++) {
         const level = mixRange * (2 * i / (curve.length - 1) - 1);
         const excess = Math.max(0, Math.abs(level) - linearPeak);
-        curve[i] = excess === 0 ? level : Math.sign(level) * (1 - knee / (1 + excess / knee));
+        curve[i] = excess === 0 ? level : Math.sign(level) * (ceiling - knee / (1 + excess / knee));
       }
       output.curve = curve;
       output.connect(context.destination);
