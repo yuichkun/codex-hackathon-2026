@@ -27,13 +27,19 @@ function onlyLibrary(roots: unknown, cwd: string): boolean {
 // Check app-server's effective policy before enabling a turn, including after a resume.
 function hasLibraryPolicy(response: Fields, cwd: string): boolean {
   const policy = fields(response.sandbox);
+  // Codex 0.144 does not echo the thread's environments. Check them only when it does.
   const environments = fields(response.thread)?.environments;
-  if (!Array.isArray(environments) || environments.length !== 1) return false;
-  const local = fields(environments[0]);
+  if (environments !== undefined) {
+    if (!Array.isArray(environments) || environments.length !== 1) return false;
+    const local = fields(environments[0]);
+    if (
+      local?.environmentId !== 'local' ||
+      local.cwd !== cwd ||
+      !onlyLibrary(local.runtimeWorkspaceRoots, cwd)
+    )
+      return false;
+  }
   return (
-    local?.environmentId === 'local' &&
-    local.cwd === cwd &&
-    onlyLibrary(local.runtimeWorkspaceRoots, cwd) &&
     response.cwd === cwd &&
     response.approvalPolicy === 'never' &&
     onlyLibrary(response.runtimeWorkspaceRoots, cwd) &&
