@@ -4,6 +4,7 @@ import type { Store } from '../core/ops.ts';
 import type { NoteRegion, Project, Region, RegionId } from '../core/schema.ts';
 import { surroundingNotes } from '../core/surroundings.ts';
 import type { BuiltSkill, HostSkills } from '../host/api.ts';
+import { skillControllers } from './drum-material.ts';
 import { buildSkillInput } from './input.ts';
 import type { SkillRuntime } from './runtime.ts';
 import type { SkillDescription } from './worker.ts';
@@ -104,7 +105,7 @@ export function attachSkills(
               op: 'replaceNotes',
               region: id,
               notes: output.notes,
-              controllers: output.controllers,
+              controllers: skillControllers(project, region, output.controllers),
             },
           ],
           author: { kind: 'skill', region: id },

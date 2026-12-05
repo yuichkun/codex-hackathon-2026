@@ -3,6 +3,7 @@
 import { computed, ref, shallowRef, triggerRef } from 'vue';
 import { createAiSession } from '../ai/session.ts';
 import { createToolSkills } from '../ai/skills-deps.ts';
+import { apply } from '../core/apply.ts';
 import { demoProject } from '../core/fixtures.ts';
 import type { HistoryStep, Transaction } from '../core/ops.ts';
 import {
@@ -19,7 +20,10 @@ import { compilePlan } from '../engine/plan.ts';
 import type { EngineCommand, EngineConnection, EngineEvent } from '../engine/protocol.ts';
 import type { HostApi } from '../host/api.ts';
 import { attachSkills } from '../skills/attach.ts';
+import { drumGroove, skillControllers } from '../skills/drum-material.ts';
+import { buildSkillInput } from '../skills/input.ts';
 import { createSkillRuntime } from '../skills/runtime.ts';
+import { withLocalDrumKit, type LocalDrumKit } from './local-drum-kit.ts';
 import { createPluginControls } from './plugins.ts';
 import { createRecording } from './record.ts';
 import { createSampleActions } from './views/samples/place.ts';
@@ -34,6 +38,8 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
   const redoCount = ref(0);
   const canRedo = computed(() => redoCount.value > 0);
   const engineKind = ref<EngineConnection['kind'] | null>(null);
+  // Installed sample paths belong to this machine and stay outside saved projects and history.
+  const localDrumKits = shallowRef<ReadonlyMap<string, LocalDrumKit>>(new Map());
   const error = ref<string | null>(null);
   const recordGrid = ref(PPQ / 4);
   const focusedTrack = computed(() =>
@@ -84,6 +90,10 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
   }
 
   const attachment = shallowRef<ReturnType<typeof attachSkills>>();
+  const runtime = createSkillRuntime();
+  const drumPreview = shallowRef<[number, number] | null>(null);
+  let auditionProject: Project | null = null;
+  let auditionRevision = 0;
   const skills = computed(() =>
     Array.from(attachment.value?.catalog ?? [], ([name, description]) => ({
       name,
@@ -126,7 +136,7 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
   const auditionTracks = new Map<number, string>();
   let take: ReturnType<typeof createRecording> | undefined;
   let stoppingTake = false;
-  const recordingFocus = new WeakMap<
+  const creationFocus = new WeakMap<
     HistoryStep,
     { created: string; previous: Pick<Session, 'focusedRegion' | 'selection'> }
   >();
@@ -145,7 +155,9 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
   async function sendPlan() {
     const target = engine;
     const snapshot = store.project;
-    const plan = compilePlan(snapshot, { version: ++version });
+    const kits = localDrumKits.value;
+    const audible = auditionProject ?? snapshot;
+    let plan = compilePlan(audible, { version: ++version });
     plugins.restoreParamDefaults(plan);
     const audio = plan.tracks.flatMap((track) => track.audio);
     if (audio.length) {
@@ -156,8 +168,18 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
         }),
       );
     }
-    if (disposed || target !== engine || plan.version !== version || snapshot !== store.project)
+    if (
+      disposed ||
+      target !== engine ||
+      plan.version !== version ||
+      snapshot !== store.project ||
+      audible !== (auditionProject ?? store.project) ||
+      kits !== localDrumKits.value
+    )
       return;
+    // Project audio was resolved above. Installed drum samples already have native paths.
+    if (target.kind === 'native')
+      for (const [track, kit] of kits) plan = withLocalDrumKit(plan, track, kit);
     target.send({ cmd: 'setPlan', plan });
     sentProject = snapshot;
     for (const command of pending.splice(0)) target.send(command);
@@ -204,6 +226,20 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
       frame = undefined;
       updatePlan();
     });
+  }
+
+  function setLocalDrumKit(track: string, kit: LocalDrumKit | null): boolean {
+    if (!store.project.tracks.some((item) => item.id === track)) return false;
+    if (kit && engineKind.value !== 'native') {
+      showError('Local drum kits require the native playback engine.');
+      return false;
+    }
+    const kits = new Map(localDrumKits.value);
+    if (kit) kits.set(track, kit);
+    else kits.delete(track);
+    localDrumKits.value = kits;
+    schedulePlan();
+    return true;
   }
 
   function send(command: EngineCommand) {
@@ -256,11 +292,13 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
 
   const unsubscribeStore = store.subscribe((change) => {
     if (change.kind === 'session') {
+      if (session.value.focusedRegion !== change.session.focusedRegion) stopDrumPreview();
       if (session.value.armedTrack !== change.session.armedTrack)
         send({ cmd: 'arm', track: change.session.armedTrack });
       session.value = change.session;
       return;
     }
+    stopDrumPreview();
     const beforeProject = project.value;
     project.value = change.project;
     const previous = history.value;
@@ -277,7 +315,7 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
     }
     history.value = store.history;
     if (change.undone && change.step) {
-      const focus = recordingFocus.get(change.step);
+      const focus = creationFocus.get(change.step);
       const { focusedRegion, selection } = store.session;
       if (focus && (focusedRegion === focus.created || selection.regions.includes(focus.created))) {
         const remaining = scoreParts.value.filter(({ region }) =>
@@ -318,6 +356,7 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
       // Don't overwrite a change made while the host was still reading.
       if (!saved || disposed || take || store.project !== initial) return;
       projectFolder = latest.name;
+      localDrumKits.value = new Map();
       store.load(saved);
       focusFirstRegion();
     } catch (reason) {
@@ -348,7 +387,7 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
       // Undo needs a valid editing target only if this take still has focus.
       const step = store.history.at(-1);
       const { focusedRegion, selection } = store.session;
-      if (step) recordingFocus.set(step, { created, previous: { focusedRegion, selection } });
+      if (step) creationFocus.set(step, { created, previous: { focusedRegion, selection } });
       store.setSession({
         focusedRegion: created,
         selection: { ...emptySession().selection, tracks: [op.track], regions: [created] },
@@ -410,21 +449,112 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
   }
 
   function placeSkill(name: string) {
-    const track = store.session.selection.tracks[0];
+    const { selection, focusedRegion } = store.session;
+    const track = store.project.tracks.find((item) => item.id === selection.tracks[0]);
     const skill = attachment.value?.catalog.get(name);
     if (!track || !skill) return;
-    const { start, length } = store.project.loop;
+    const source =
+      name === drumGroove
+        ? (track.regions.find((item) => item.kind === 'notes' && item.id === focusedRegion) ??
+          track.regions.find(
+            (item) => item.kind === 'notes' && selection.regions.includes(item.id),
+          ))
+        : undefined;
+    const { start, length } = source ?? store.project.loop;
     const result = commit({
       author: { kind: 'human' },
       label: `Place ${skill.title}`,
-      ops: [{ op: 'placeSkill', track, start, length, skill: name, name: skill.title }],
+      ops: [
+        {
+          op: 'placeSkill',
+          track: track.id,
+          start,
+          length,
+          skill: name,
+          name: skill.title,
+          ...(source && { material: [source.id] }),
+        },
+        ...(source && !source.mute
+          ? [{ op: 'setRegion' as const, region: source.id, mute: true }]
+          : []),
+      ],
     });
     const region = result.ok && result.created[0];
-    if (region)
+    if (region) {
+      const step = store.history.at(-1);
+      if (name === drumGroove && step)
+        creationFocus.set(step, { created: region, previous: { focusedRegion, selection } });
       store.setSession({
         focusedRegion: region,
-        selection: { ...store.session.selection, tracks: [track], regions: [region], notes: [] },
+        selection: { ...selection, tracks: [track.id], regions: [region], notes: [] },
       });
+    }
+  }
+
+  function stopDrumPreview() {
+    auditionRevision++;
+    drumPreview.value = null;
+    if (!auditionProject) return;
+    auditionProject = null;
+    schedulePlan();
+  }
+
+  // Send an alternate snapshot to normal playback, keeping its transport, kit and accompaniment.
+  // No store operation is issued until the musician applies the chosen position.
+  async function previewDrumGroove(xy: [number, number]) {
+    const region = focusedRegion.value;
+    const description = attachment.value?.catalog.get(drumGroove);
+    if (
+      !region ||
+      region.source.kind !== 'skill' ||
+      region.source.skill !== drumGroove ||
+      !description
+    )
+      return;
+    if (!xy.every((value) => Number.isFinite(value) && value >= 0 && value <= 1)) return;
+    // Keep the last candidate sounding while the next one is computed.
+    drumPreview.value = null;
+    const position: [number, number] = [...xy];
+    const revision = ++auditionRevision;
+    const snapshot = store.project;
+    try {
+      const input = buildSkillInput(snapshot, region.id, description.controls);
+      input.values.xy = position;
+      const output = await runtime.run(drumGroove, input);
+      if (disposed || revision !== auditionRevision) return;
+      const result = apply(snapshot, {
+        author: { kind: 'skill', region: region.id },
+        ops: [
+          {
+            op: 'replaceNotes',
+            region: region.id,
+            notes: output.notes,
+            controllers: skillControllers(snapshot, region, output.controllers),
+          },
+        ],
+      });
+      if (!result.ok) throw new Error(result.error.message);
+      auditionProject = result.project;
+      drumPreview.value = position;
+      schedulePlan();
+    } catch (reason) {
+      if (revision === auditionRevision) {
+        stopDrumPreview();
+        showError(reason);
+      }
+    }
+  }
+
+  function applyDrumPreview() {
+    const xy = drumPreview.value;
+    const region = skillRegionId.value;
+    if (!xy || !region) return;
+    stopDrumPreview();
+    commit({
+      author: { kind: 'human' },
+      label: 'Apply drum groove',
+      ops: [{ op: 'setSkill', region, values: { xy } }],
+    });
   }
 
   // Bind a panel's callbacks to its region. Finishing an old panel's gesture during
@@ -485,7 +615,7 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
   // Opening a saved project wins over generating the initial fixture's skill regions.
   void loaded.then(() => {
     if (disposed) return;
-    const attached = attachSkills(store, createSkillRuntime(), host.skills);
+    const attached = attachSkills(store, runtime, host.skills);
     attachment.value = attached;
     attached.subscribe(() => triggerRef(attachment));
     void attached.ready.catch(showError);
@@ -535,10 +665,16 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
     focusedSkillStatus,
     skillPanelEvents,
     placeSkill,
+    drumPreview,
+    previewDrumGroove,
+    stopDrumPreview,
+    applyDrumPreview,
     scoreParts,
     scoreRegions,
     toggleScorePart,
     engineKind,
+    localDrumKits,
+    setLocalDrumKit,
     error,
     canUndo,
     canRedo,

@@ -21,6 +21,7 @@ import type { HostVoice } from '../host/api.ts';
 import { PPQ } from '../core/schema.ts';
 import type { PluginInfo } from '../engine/protocol.ts';
 import { getHost } from '../host/index.ts';
+import LocalDrumKitPicker from './LocalDrumKitPicker.vue';
 import { createAppState } from './app-state.ts';
 import AiPanel from './views/AiPanel.vue';
 import PianoRollView from './views/PianoRollView.vue';
@@ -149,10 +150,26 @@ watch(
   { flush: 'sync' },
 );
 
-const { recordGrid } = state;
+const { recordGrid, localDrumKits } = state;
 const { skills, focusedSkill, focusedSkillStatus, skillPanelEvents } = state;
+const { drumPreview } = state;
+const grooveChoices: { name: string; xy: [number, number] }[] = [
+  { name: 'Sparse jazz', xy: [0, 0] },
+  { name: 'Dense jazz', xy: [1, 0] },
+  { name: 'Original', xy: [0.5, 0.5] },
+  { name: 'Sparse metal', xy: [0, 1] },
+  { name: 'Dense metal', xy: [1, 1] },
+];
 const selectedTrack = computed(() =>
   project.value.tracks.find((track) => track.id === session.value.selection.tracks[0]),
+);
+const grooveMaterial = computed(() =>
+  selectedTrack.value?.regions.some(
+    (region) =>
+      region.kind === 'notes' &&
+      (region.id === session.value.focusedRegion ||
+        session.value.selection.regions.includes(region.id)),
+  ),
 );
 // Selecting a track arms it, so the selected track is where a take lands.
 const recordTrack = computed(() => {
@@ -403,6 +420,7 @@ onBeforeUnmount(() => {
           v-show="library === 'Skills'"
           :skills="skills"
           :track="selectedTrack?.name"
+          :groove-material="grooveMaterial"
           @place="placeSkill"
         />
         <div v-show="library === 'Samples'">
@@ -504,7 +522,30 @@ onBeforeUnmount(() => {
               :note="focusedSkillStatus?.note"
               :error="focusedSkillStatus?.error"
               v-on="skillPanelEvents"
-            />
+            >
+              <template v-if="focusedRegion.source.skill === 'drum-groove'" #surface>
+                <fieldset class="groove-audition">
+                  <legend>Compare grooves during playback</legend>
+                  <button
+                    v-for="choice in grooveChoices"
+                    :key="choice.name"
+                    type="button"
+                    :aria-pressed="
+                      drumPreview?.[0] === choice.xy[0] && drumPreview?.[1] === choice.xy[1]
+                    "
+                    @click="state.previewDrumGroove(choice.xy)"
+                  >
+                    {{ choice.name }}
+                  </button>
+                  <button type="button" :disabled="!drumPreview" @click="state.stopDrumPreview()">
+                    Cancel
+                  </button>
+                  <button type="button" :disabled="!drumPreview" @click="state.applyDrumPreview()">
+                    Apply
+                  </button>
+                </fieldset>
+              </template>
+            </SkillPanel>
             <PianoRollView
               v-show="detailView === 'Piano roll'"
               :key="focusedRegion.id"
@@ -537,6 +578,13 @@ onBeforeUnmount(() => {
               @open="plugins.open"
               @remove="plugins.remove(selectedTrack.id, $event)"
               @refresh="scanPlugins(true)"
+            />
+            <LocalDrumKitPicker
+              :key="selectedTrack.id"
+              :track-name="selectedTrack.name"
+              :enabled="engineKind === 'native'"
+              :active="localDrumKits.has(selectedTrack.id)"
+              @change="state.setLocalDrumKit(selectedTrack!.id, $event)"
             />
             <PluginParams
               v-if="
@@ -590,6 +638,15 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.groove-audition {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  border: 1px solid var(--line);
+}
+.groove-audition button[aria-pressed='true'] {
+  outline: 2px solid var(--skill);
+}
 .studio {
   --library-width: clamp(232px, 19vw, 300px);
   --assistant-width: clamp(280px, 25vw, 400px);
