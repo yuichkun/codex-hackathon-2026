@@ -1,6 +1,7 @@
 // Connects the immutable project and editor session to the host and playback engine.
 // Only project changes compile a new plan. Transport feedback never triggers a recompile.
 import { computed, ref, shallowRef, triggerRef } from 'vue';
+import { createAiSession } from '../ai/session.ts';
 import { demoProject } from '../core/fixtures.ts';
 import type { Transaction } from '../core/ops.ts';
 import {
@@ -25,6 +26,7 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
   const project = shallowRef(store.project);
   const session = shallowRef(store.session);
   const history = shallowRef(store.history);
+  const aiChangedRegions = shallowRef<string[]>([]);
   const canUndo = computed(() => history.value.length > 0);
   const redoCount = ref(0);
   const canRedo = computed(() => redoCount.value > 0);
@@ -64,6 +66,19 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
   });
 
   let engine = host.engine ?? makeFakeEngine();
+  // T-29 supplies the authoring guide and runs skill previews against the library.
+  const skillAuthoringUnavailable = () =>
+    Promise.reject(new Error('Skill authoring is unavailable.'));
+  const ai = createAiSession(host.ai, {
+    store,
+    engine: () => engine,
+    skills: {
+      list: async () =>
+        (await host.skills.list()).map((skill) => skill.name).join('\n') || 'No skills.',
+      guide: skillAuthoringUnavailable,
+      trySkill: skillAuthoringUnavailable,
+    },
+  });
   const plugins = createPluginControls(store, () => engine, showError);
   let unsubscribeEngine: (() => void) | undefined;
   let startupTimer: ReturnType<typeof setTimeout> | undefined;
@@ -177,8 +192,20 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
       session.value = change.session;
       return;
     }
+    const beforeProject = project.value;
     project.value = change.project;
     const previous = history.value;
+    if (
+      change.undone === undefined &&
+      change.step?.author.kind === 'ai' &&
+      change.step.id !== previous.at(-1)?.id
+    ) {
+      // Unedited regions are shared between snapshots, even on an edited track.
+      const before = new Set(beforeProject.tracks.flatMap((track) => track.regions));
+      aiChangedRegions.value = change.project.tracks.flatMap((track) =>
+        track.regions.filter((region) => !before.has(region)).map((region) => region.id),
+      );
+    }
     history.value = store.history;
     if (change.undone === true) redoCount.value++;
     else if (change.undone === false) redoCount.value = Math.max(0, redoCount.value - 1);
@@ -387,6 +414,7 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
 
   function dispose() {
     disposed = true;
+    ai.dispose();
     clearTimeout(startupTimer);
     clearTimeout(errorTimer);
     if (frame !== undefined) cancelAnimationFrame(frame);
@@ -402,6 +430,8 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
   }
 
   return {
+    ai,
+    aiChangedRegions,
     store,
     plugins,
     project,
