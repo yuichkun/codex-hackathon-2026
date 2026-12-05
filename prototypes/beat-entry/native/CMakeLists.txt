@@ -33,7 +33,9 @@ juce_add_binary_data(BeatEntryPage SOURCES
     ../audio/midi-input.js
     ../audio/kick.wav
     ../audio/snare.wav
+    ../audio/soft-snare.wav
     ../audio/hat.wav
+    ../audio/soft-hat.wav
     ../audio/open-hat.wav
     ../audio/clap.wav
     ../audio/low-tom.wav

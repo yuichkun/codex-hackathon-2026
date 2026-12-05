@@ -42,10 +42,8 @@
     if (voice.defaultBuffer) return Promise.resolve();
     if (!voice.loading) {
       voice.loading = (async () => {
-        const response = await fetch(new URL(voice.file, sampleRoot));
-        if (!response.ok) throw new Error('Could not load ' + voice.file + ' (HTTP ' + response.status + ')');
         // Keep the shipped sound available even if a replacement wins during kit loading.
-        voice.defaultBuffer = await audioContext().decodeAudioData(await response.arrayBuffer());
+        voice.defaultBuffer = await decodeFile(voice.file);
         if (voice.fallback) {
           voice.fallback = null;
           if (!voice.replacement) notifySample(voice.note);
@@ -59,13 +57,20 @@
     return voice.loading;
   }
 
+  async function decodeFile(file) {
+    const response = await fetch(new URL(file, sampleRoot));
+    if (!response.ok) throw new Error('Could not load ' + file + ' (HTTP ' + response.status + ')');
+    return audioContext().decodeAudioData(await response.arrayBuffer());
+  }
+
   function play(voice, velocity, time, tone) {
     const source = context.createBufferSource();
     const gain = context.createGain();
     const start = Math.max(context.currentTime, time);
     const level = velocity / (127 * mixRange);
     const colour = Number.isFinite(tone) ? 2 * Math.min(1, Math.max(0, tone)) - 1 : 0;
-    source.buffer = voice.replacement?.buffer ?? voice.defaultBuffer ?? voice.fallback;
+    const softLayer = velocity < 64 ? voice.softBuffer : null;
+    source.buffer = voice.replacement?.buffer ?? softLayer ?? voice.defaultBuffer ?? voice.fallback;
     gain.gain.value = level;
     let shelf;
     if (colour !== 0) {
@@ -105,7 +110,16 @@
   }
 
   function prepareKit() {
-    return Promise.all(Array.from(voices.values(), loadDefault));
+    const ready = Promise.all(Array.from(voices.values(), loadDefault));
+    for (const voice of voices.values()) {
+      if (voice.softFile && !voice.softLoading) {
+        // Start optional layers once, independently of the first playable hit.
+        voice.softLoading = decodeFile(voice.softFile)
+          .then(buffer => { voice.softBuffer = buffer; })
+          .catch(() => {});
+      }
+    }
+    return ready;
   }
 
   // Call from a user gesture. The resolved context exposes the audio clock.

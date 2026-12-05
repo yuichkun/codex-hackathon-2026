@@ -70,6 +70,8 @@ Editの各行の左端にある楽器アイコンを押し、その音に使う�
 | 46 | オープンハイハット | `audio/open-hat.wav` |
 | 51 | ライド | `audio/ride.wav` |
 
+キック、スネア、タム、ハット、ライドの元音は **Virtuosity Drums**。ボストンのVirtuosity Musical InstrumentsのドラムセットをAustin McMahonが演奏した録音から、試作用のワンショットを編集した。弱いスネアとクローズドハットには別に録音された弱打を使う。クラップには **Versilian Community Sample Library** の手拍子を使った。どちらの録音もCC0 1.0。[Virtuosity Drums](https://versilian-studios.com/virtuosity-drums/) · [音源ライセンス](https://github.com/sfzinstruments/virtuosity_drums/blob/9f04cf9a734527edfbb0a4eee1f674e45bbf71bc/LICENSE) · [VCSLの録音とライセンス](https://github.com/sgossner/VCSL/tree/c1ea7bcc3c7309650ab0da9d15c9cd1fbc4a4c7e)
+
 アプリから直接鳴らす場合は、ボタン操作などのユーザージェスチャーで `await window.beatDrums.enableAudio()` を呼び、その後 `window.beatDrums.send([0x99, 36, 100])` などのMIDIメッセージを渡す。全16チャンネルのNote Onを受け取り、ベロシティで音量を変えてサンプルを最後まで鳴らす。
 
 外部MIDI入力を使うには、Web MIDI対応ブラウザでパターンを反映したリージョンを開き、Editを選ぶ。MIDIアイコンを押し、ブラウザに確認されたらMIDIの使用を許可する。接続した機器で上表のノートを送ると同じキットが鳴る。もう一度アイコンを押すと切断する。ページを再読み込みした後は、MIDIアイコンから再接続する。

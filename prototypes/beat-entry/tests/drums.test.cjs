@@ -82,6 +82,54 @@ test('all eight kit notes play their bundled WAV over MIDI and allow independent
   assert.equal(drums.send([0x99, 37, 83]), false);
 });
 
+test('the two quiet layers keep their scheduled times and linear velocity through the switch and Undo', async () => {
+  const { drums, sources, window } = setup();
+  let undo;
+  window.addEventListener('beat-entry:sample-replaced', e => { if (e.detail.undo) undo = e.detail.undo; });
+  await drums.enableAudio();
+  for (const [note, name] of [[38, 'snare'], [42, 'hat']]) {
+    const soft = '/audio/soft-' + name + '.wav', normal = '/audio/' + name + '.wav';
+    const take = readFileSync(require.resolve('..' + soft));
+    assert.equal(take.toString('ascii', 8, 12), 'WAVE');
+    assert.ok(take.length > 4096 && !take.equals(readFileSync(require.resolve('..' + normal))));
+    const ghost = drums.schedule(note, 63, .125);
+    const accent = drums.schedule(note, 64, .1875);
+    assert.deepEqual([ghost.buffer, ghost.time, accent.buffer, accent.time], [soft, .125, normal, .1875]);
+    assert.equal(ghost.target.gain.value / accent.target.gain.value, 63 / 64);
+    const own = new AudioBuffer();
+    await drums.setSample(note, own);
+    for (const velocity of [1,127]) {
+      assert.ok(drums.send([0x99, note, velocity], .25));
+      assert.equal(sources.at(-1).buffer, own);
+    }
+    assert.ok(undo());
+    assert.equal(drums.schedule(note, 1, .3).buffer, soft);
+    assert.equal(drums.schedule(note, 127, .3).buffer, normal);
+  }
+  assert.equal(drums.schedule(39, 1, .4).buffer, '/audio/clap.wav');
+});
+
+test('an unavailable or pending quiet layer leaves its normal sample playable', async () => {
+  let release, tries = 0;
+  const { drums } = setup(async url => {
+    if (url.pathname.endsWith('/soft-snare.wav')) throw new Error('offline');
+    if (url.pathname.endsWith('/soft-hat.wav')) {
+      tries++;
+      return new Promise(resolve => { release = () => resolve(response(url.pathname)); });
+    }
+    return response(url.pathname);
+  });
+  await drums.enableAudio();
+  assert.equal(drums.schedule(38, 24, 1).buffer, '/audio/snare.wav');
+  assert.equal(drums.schedule(42, 24, 1).buffer, '/audio/hat.wav');
+  await drums.enableAudio();
+  assert.equal(tries, 1);
+  release();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(drums.schedule(42, 24, 2).buffer, '/audio/soft-hat.wav');
+  assert.equal(drums.schedule(38, 24, 2).buffer, '/audio/snare.wav');
+});
+
 test('coincident notes share an output ceiling and quiet samples retain their level', async () => {
   const { drums, sources, context } = setup();
   await drums.enableAudio();
