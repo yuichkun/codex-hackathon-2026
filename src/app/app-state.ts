@@ -2,6 +2,7 @@
 // Only project changes compile a new plan. Transport feedback never triggers a recompile.
 import { computed, ref, shallowRef, triggerRef } from 'vue';
 import { createAiSession } from '../ai/session.ts';
+import { createToolSkills } from '../ai/skills-deps.ts';
 import { demoProject } from '../core/fixtures.ts';
 import type { HistoryStep, Transaction } from '../core/ops.ts';
 import {
@@ -99,18 +100,10 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
   });
 
   let engine = host.engine ?? makeFakeEngine();
-  // T-29 supplies the authoring guide and runs skill previews against the library.
-  const skillAuthoringUnavailable = () =>
-    Promise.reject(new Error('Skill authoring is unavailable.'));
   const ai = createAiSession(host.ai, {
     store,
     engine: () => engine,
-    skills: {
-      list: async () =>
-        (await host.skills.list()).map((skill) => skill.name).join('\n') || 'No skills.',
-      guide: skillAuthoringUnavailable,
-      trySkill: skillAuthoringUnavailable,
-    },
+    skills: createToolSkills(host.skills, store),
   });
   const plugins = createPluginControls(store, () => engine, showError);
   let unsubscribeEngine: (() => void) | undefined;
