@@ -92,6 +92,37 @@ function listeningEditor(host = createBrowserHost()) {
   return { app, run, request, renderedPlan: () => planAtRender };
 }
 
+// Hold the real browser lookup until a test decides whether its clip still belongs to the song.
+async function listenWithMissingClip() {
+  const host = createBrowserHost();
+  // Keep background skill generation from publishing an unrelated project during this race.
+  vi.spyOn(host.skills, 'list').mockResolvedValue([]);
+  const pathOf = host.storage.pathOf;
+  let finishLookup!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    finishLookup = resolve;
+  });
+  const lookup = vi.spyOn(host.storage, 'pathOf').mockImplementation(async (project, file) => {
+    await gate;
+    return pathOf(project, file);
+  });
+  const editor = listeningEditor(host);
+  const { app, run } = editor;
+  await app.loaded;
+  const author = { kind: 'human' } as const;
+  // This tempo hasn't reached the engine yet; rendering the old plan would measure the wrong song.
+  app.commit({ author, ops: [{ op: 'setProject', tempoBpm: 93 }] });
+  const file = 'audio/missing.wav';
+  app.commit({
+    author,
+    ops: [{ op: 'addAudioRegion', track: 't1', start: 0, audio: { file, durationSec: 1 } }],
+  });
+  const listening = run({ name: 'listen', agent: 'codex', input: { start: 0, length: 2 } });
+  expect(lookup).toHaveBeenCalledWith(app.project.value.name, file);
+  expect(editor.request).not.toHaveBeenCalled();
+  return { ...editor, listening, finishLookup };
+}
+
 beforeEach(() => {
   vi.useFakeTimers();
   vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) =>
@@ -213,6 +244,39 @@ describe('app-state', () => {
       resolvePath(absolutePath);
       expect((await listening).ok).toBe(true);
       expect(renderedPlan()?.tracks[0]?.audio).toMatchObject([{ file: absolutePath }]);
+    } finally {
+      app.dispose();
+    }
+  });
+
+  it.each(['queued', 'sent'] as const)(
+    'renders the restored song when Undo leaves a %s plan before a missing lookup finishes',
+    async (replacement) => {
+      const { app, listening, finishLookup, request, renderedPlan } = await listenWithMissingClip();
+      try {
+        expect(app.undo()).toBe(true);
+        if (replacement === 'sent') await vi.advanceTimersByTimeAsync(16);
+        finishLookup();
+        const result = await listening;
+        expect.soft(result.ok, result.text).toBe(true);
+        expect.soft(app.error.value).toBeNull();
+        expect(request).toHaveBeenCalledOnce();
+        expect(renderedPlan()?.tempoBpm).toBe(93);
+        expect(renderedPlan()?.tracks[0]?.audio).toEqual([]);
+      } finally {
+        app.dispose();
+      }
+    },
+  );
+
+  it('reports a missing clip that is still in the song and does not render', async () => {
+    const { app, listening, finishLookup, request } = await listenWithMissingClip();
+    try {
+      finishLookup();
+      const message = 'Audio is unavailable in this browser project: audio/missing.wav';
+      expect(await listening).toMatchObject({ ok: false, text: expect.stringContaining(message) });
+      expect(app.error.value).toBe(message);
+      expect(request).not.toHaveBeenCalled();
     } finally {
       app.dispose();
     }
