@@ -1,0 +1,55 @@
+<!doctype html>
+<!-- Runs the AI panel against a scripted conversation about the shared demo project. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AI panel · Demo project</title>
+    <style>
+      .demo {
+        width: min(100%, 46rem);
+        margin-inline: auto;
+        padding: clamp(12px, 3vw, 32px);
+      }
+      .demo-toolbar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px;
+        margin-block-end: 12px;
+      }
+      .demo-toolbar strong {
+        margin-inline-end: auto;
+      }
+      .demo-toolbar select {
+        font: inherit;
+        color: var(--fg);
+        background: var(--bg);
+        padding: 4px;
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+      }
+      #panel {
+        height: clamp(380px, 78dvh, 780px);
+        border: 1px solid var(--line);
+        background: var(--bg);
+      }
+    </style>
+  </head>
+  <body>
+    <main class="demo">
+      <header class="demo-toolbar">
+        <strong>Scripted demo</strong>
+        <label for="connection">AI connection</label>
+        <select id="connection">
+          <option value="ready">Ready</option>
+          <option value="signin">Sign-in required</option>
+          <option value="none">Unavailable</option>
+        </select>
+        <button id="replay" type="button">Replay demo</button>
+      </header>
+      <div id="panel"></div>
+    </main>
+    <script type="module" src="./ai-panel.ts"></script>
+  </body>
+</html>
