@@ -44,12 +44,12 @@
       .editor-panes { display: grid; grid-template-columns: 2fr 1fr; height: clamp(180px, 45vh, 410px); }
       .image-pane { background: radial-gradient(circle, #dededb 0.9px, transparent 1px) 8px 8px / 16px 16px, white; }
       .direction-pane { background: #f3f3f1; border-left: 1px solid var(--line); }
-      .voice-palette [data-voice="kick"], .image-pane [data-voice="kick"] { --voice-color: #e96c58; }
-      .voice-palette [data-voice="snare"], .image-pane [data-voice="snare"] { --voice-color: #5286dd; }
-      .voice-palette [data-voice="hat"], .image-pane [data-voice="hat"] { --voice-color: #e8b540; }
+      .color-palette [data-color="red"], .image-pane [data-color="red"] { --mark-color: #e96c58; }
+      .color-palette [data-color="blue"], .image-pane [data-color="blue"] { --mark-color: #5286dd; }
+      .color-palette [data-color="yellow"], .image-pane [data-color="yellow"] { --mark-color: #e8b540; }
 
-      .voice-palette { display: flex; align-items: center; padding: 2px 8px; }
-      .voice-palette button {
+      .color-palette { display: flex; align-items: center; padding: 2px 8px; }
+      .color-palette button {
         position: relative;
         display: grid;
         place-items: center;
@@ -57,14 +57,14 @@
         width: 40px;
         height: 44px;
       }
-      .voice-palette button::before {
+      .color-palette button::before {
         content: "";
         width: 19px;
         height: 19px;
         border-radius: 50%;
-        background: var(--voice-color);
+        background: var(--mark-color);
       }
-      .voice-palette button[aria-pressed="true"]::before {
+      .color-palette button[aria-pressed="true"]::before {
         box-shadow: 0 0 0 3px white, 0 0 0 4px var(--ink);
       }
 
@@ -78,7 +78,7 @@
         height: 12px;
         transform: translate(-50%, -50%);
         border-radius: 50%;
-        background: var(--voice-color);
+        background: var(--mark-color);
         pointer-events: none;
       }
       .brush-ghost { opacity: 0.47; }
@@ -147,15 +147,15 @@
       </section>
       <dialog aria-label="リズム生成">
         <div class="editor-bar">
-          <div class="voice-palette" role="group" aria-label="ドラムの音色">
-            <button type="button" data-voice="kick" aria-label="キック" aria-pressed="false"></button>
-            <button type="button" data-voice="snare" aria-label="スネア" aria-pressed="false"></button>
-            <button type="button" data-voice="hat" aria-label="ハイハット" aria-pressed="false"></button>
+          <div class="color-palette" role="group" aria-label="丸の色">
+            <button type="button" data-color="red" aria-label="赤" aria-pressed="false"></button>
+            <button type="button" data-color="blue" aria-label="青" aria-pressed="false"></button>
+            <button type="button" data-color="yellow" aria-label="黄" aria-pressed="false"></button>
           </div>
           <button class="close" type="button" aria-label="タイムラインに戻る"></button>
         </div>
         <div class="editor-panes">
-          <section class="image-pane" tabindex="0" aria-label="リズムのイメージ" aria-description="上で音色を選び、クリックまたはドラッグで丸を配置。キーボードでは矢印で移動し、スペースまたはEnterで配置。">
+          <section class="image-pane" tabindex="0" aria-label="リズムのイメージ" aria-description="上で色を選び、クリックまたはドラッグで丸を配置。キーボードでは矢印で移動し、スペースまたはEnterで配置。">
             <div class="marks" aria-hidden="true"></div>
             <div class="brush-ghost" aria-hidden="true" hidden></div>
           </section>
@@ -178,10 +178,10 @@
       function setupBrush(palette, surface) {
         const marks = surface.querySelector('.marks');
         const ghost = surface.querySelector('.brush-ghost');
-        const buttons = [...palette.querySelectorAll('button[data-voice]')];
+        const buttons = [...palette.querySelectorAll('button[data-color]')];
         const spacing = 16; // Distance in CSS pixels between the centers of two marks.
         let region = null;
-        let voice = null;
+        let color = null;
         let stroke = null;
         let cursor = { x: 0.5, y: 0.5 };
 
@@ -193,20 +193,20 @@
         function drawMark(mark) {
           const dot = document.createElement('i');
           dot.className = 'brush-mark';
-          dot.dataset.voice = mark.voice;
+          dot.dataset.color = mark.color;
           position(dot, mark);
           marks.append(dot);
         }
 
         function stamp(point) {
-          const mark = { voice, x: point.x, y: point.y };
+          const mark = { color, x: point.x, y: point.y };
           region.marks.push(mark);
           drawMark(mark);
         }
 
         function showCursor(point) {
           cursor = point;
-          ghost.dataset.voice = voice;
+          ghost.dataset.color = color;
           position(ghost, point);
           ghost.hidden = false;
         }
@@ -225,7 +225,7 @@
           button.setAttribute('aria-pressed', 'false');
           button.addEventListener('click', () => {
             stopStroke();
-            voice = button.dataset.voice;
+            color = button.dataset.color;
             surface.classList.add('brush-enabled');
             ghost.hidden = true;
             for (const swatch of buttons) swatch.setAttribute('aria-pressed', String(swatch === button));
@@ -241,7 +241,7 @@
 
         // Interpolate sparse pointer events so slow and fast strokes have the same spacing.
         function followPointer(event) {
-          if (!region || !voice || !event.isPrimary || (stroke && event.pointerId !== stroke.id)) return;
+          if (!region || !color || !event.isPrimary || (stroke && event.pointerId !== stroke.id)) return;
           const bounds = surface.getBoundingClientRect();
           const point = pointerPoint(event, bounds);
           if (!point) {
@@ -268,7 +268,7 @@
         }
 
         surface.addEventListener('pointerdown', event => {
-          if (!region || !voice || stroke || !event.isPrimary || event.button !== 0) return;
+          if (!region || !color || stroke || !event.isPrimary || event.button !== 0) return;
           stroke = { id: event.pointerId, last: null };
           surface.setPointerCapture(event.pointerId);
           followPointer(event);
@@ -293,11 +293,11 @@
         window.addEventListener('blur', () => { stopStroke(); ghost.hidden = true; });
 
         surface.addEventListener('focus', () => {
-          if (voice && region && surface.matches(':focus-visible')) showCursor(cursor);
+          if (color && region && surface.matches(':focus-visible')) showCursor(cursor);
         });
         surface.addEventListener('blur', () => { ghost.hidden = true; });
         surface.addEventListener('keydown', event => {
-          if (!region || !voice || stroke || event.target !== surface) return;
+          if (!region || !color || stroke || event.target !== surface) return;
           const bounds = surface.getBoundingClientRect();
           const next = { ...cursor };
           switch (event.key) {
@@ -436,7 +436,7 @@
       const editor = document.querySelector('dialog');
       const closeButton = editor.querySelector('.close');
       const regions = new Map();
-      const brush = setupBrush(editor.querySelector('.voice-palette'), editor.querySelector('.image-pane'));
+      const brush = setupBrush(editor.querySelector('.color-palette'), editor.querySelector('.image-pane'));
       const directionPad = setupDirectionPad(editor.querySelector('.direction-pane'));
       let activeSlot;
 
