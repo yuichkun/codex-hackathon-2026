@@ -507,7 +507,7 @@ onBeforeUnmount(() => {
 .pitch-viewport {
   overflow-y: auto;
   overflow-x: hidden;
-  height: clamp(290px, 49vh, 450px);
+  height: var(--note-grid-height, clamp(290px, 49vh, 450px));
   scrollbar-width: none;
 }
 .pitch-viewport::-webkit-scrollbar {
