@@ -23,7 +23,7 @@ function setup(fetch = async url => response(url.pathname)) {
     sampleRate: 48000,
     destination,
     createBufferSource() {
-      const source = { ...node(), start(time) { this.time = time; sources.push(this); } };
+      const source = { ...node(), start(time, ...trim) { this.time = time; this.trim = trim; sources.push(this); } };
       return source;
     },
     createGain() {
@@ -228,4 +228,107 @@ test('an invalid sample rejects once and a subsequent replacement succeeds', asy
   assert.equal(changed, 0);
   assert.equal(await drums.setSample(36, new ArrayBuffer(1)), true);
   assert.equal(changed, 1);
+});
+
+function kitEntries(label, marker = 1) {
+  return [51, 46, 42, 50, 45, 39, 38, 36].map(note => ({
+    note, name: label + note, bytes: Uint8Array.of(marker, note).buffer, start: .25, end: .75, volume: .6
+  }));
+}
+
+function decodedSample(bytes) {
+  return { marker: new Uint8Array(bytes)[0], note: new Uint8Array(bytes)[1], duration: 2 };
+}
+
+test('startup unlock waits for the local kit, applies trim and volume to queued MIDI, and skips stock fetches', async () => {
+  let fetches = 0;
+  const { drums, window, context, sources } = setup(async () => { fetches++; throw new Error('offline'); });
+  context.state = 'suspended';
+  context.decodeAudioData = async bytes => decodedSample(bytes);
+  let restored;
+  window.beatLocalKitReady = new Promise(resolve => { restored = resolve; });
+  const kits = [], singles = [];
+  window.addEventListener('beat-entry:kit-loaded', e => { kits.push(e.detail.names); });
+  window.addEventListener('beat-entry:sample-replaced', e => { singles.push(e.detail.undo); });
+  const loading = drums.enableAudio();
+  assert.equal(context.state, 'running', 'resume starts within the user gesture');
+  assert.ok(drums.send([0x99, 38, 32]));
+  const entries = kitEntries('Local ');
+  assert.ok(await drums.setKit(entries));
+  assert.equal(kits.length, 1);
+  assert.deepEqual(Array.from(kits[0], ([note, name]) => [note, name]), entries.map(e => [e.note, e.name]));
+  assert.equal(singles.length, 0);
+  restored();
+  await loading;
+  const ghost = sources[0];
+  assert.equal(ghost.buffer.note, 38);
+  assert.deepEqual(ghost.trim, [.5, 1]);
+  assert.equal(ghost.target.gain.value, 32 * .6 / (127 * 4));
+  assert.equal(fetches, 0);
+  for (const e of entries) {
+    assert.equal(e.bytes.byteLength, 2, 'caller-owned bytes can still be saved');
+    assert.equal(drums.schedule(e.note, 1, .15).buffer.note, e.note);
+  }
+
+  const single = new AudioBuffer();
+  await drums.setSample(38, single);
+  let hit = drums.schedule(38, 32, .25);
+  assert.equal(hit.buffer, single);
+  assert.deepEqual(hit.trim, []);
+  assert.equal(hit.target.gain.value, 32 / (127 * 4));
+  assert.ok(singles[0]());
+  hit = drums.schedule(38, 32, .25);
+  assert.equal(hit.buffer, ghost.buffer);
+  assert.deepEqual(hit.trim, [.5, 1]);
+  assert.equal(fetches, 0, 'Undo restores the imported base');
+});
+
+test('a malformed or partially undecodable import leaves all eight current lanes intact', async () => {
+  const { drums, context, window } = setup();
+  const bad = new Error('unreadable WAV');
+  let events = 0, decodes = 0;
+  window.addEventListener('beat-entry:kit-loaded', () => { events++; });
+  context.decodeAudioData = async bytes => {
+    decodes++;
+    const sample = decodedSample(bytes);
+    if (sample.marker === 2 && sample.note === 39) throw bad;
+    return sample;
+  };
+  await drums.setKit(kitEntries('first', 1));
+  await drums.enableAudio();
+  for (const change of [a => a.pop(), a => { a[1] = a[0]; },
+    a => { a[0].end = .1; }, a => { a[0].volume = -1; }, a => { a[0].bytes = new ArrayBuffer(0); }]) {
+    const entries = kitEntries('bad', 2);
+    change(entries);
+    await assert.rejects(drums.setKit(entries));
+  }
+  assert.equal(decodes, 8);
+  await assert.rejects(drums.setKit(kitEntries('bad', 2)), error => error === bad);
+  for (const e of kitEntries('read')) assert.equal(drums.schedule(e.note, 1, 0).buffer.marker, 1);
+  assert.equal(events, 1);
+});
+
+test('the latest complete kit wins and a stalled stock preload cannot hold it up', async () => {
+  const { drums, context, window } = setup(() => new Promise(() => {}));
+  const enabled = drums.enableAudio();
+  let releaseOld, releaseSingle;
+  context.decodeAudioData = bytes => {
+    const sample = decodedSample(bytes);
+    if (sample.marker === 1 && sample.note === 38)
+      return new Promise(resolve => { releaseOld = () => resolve(sample); });
+    if (sample.marker === 3) return new Promise(resolve => { releaseSingle = () => resolve(sample); });
+    return Promise.resolve(sample);
+  };
+  const announced = [];
+  window.addEventListener('beat-entry:kit-loaded', e => { announced.push(e.detail.names.get(38)); });
+  const staleSingle = drums.setSample(38, Uint8Array.of(3, 38).buffer);
+  const old = drums.setKit(kitEntries('old', 1));
+  assert.ok(await drums.setKit(kitEntries('new', 2)));
+  await enabled;
+  releaseOld();
+  releaseSingle();
+  assert.equal(await old, false);
+  assert.equal(await staleSingle, false);
+  assert.deepEqual(announced, ['new38']);
+  assert.equal(drums.schedule(38, 127, 0).buffer.marker, 2);
 });

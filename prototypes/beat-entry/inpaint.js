@@ -26,6 +26,7 @@
 
   function setupInpaint(container, { onRegenerate, onChangeNote, onDivisionChange, transport }) {
     const lanes = window.beatKit;
+    const nameFor = lane => window.beatLocalKit?.nameFor(lane) || lane.name;
     const owner = 'inpaint';
     const tools = div('inpaint-tools');
     function tool(name, label) {
@@ -88,10 +89,14 @@
       key.type = 'button';
       key.className = 'inpaint-lane-key';
       key.dataset.note = lane.note;
-      const label = 'Replace ' + lane.name + ' sample';
-      key.setAttribute('aria-label', label);
-      key.title = label;
-      key.textContent = lane.name;
+      const sampleLabel = () => 'Replace ' + nameFor(lane) + ' sample';
+      function nameKey() {
+        key.textContent = nameFor(lane);
+        key.title = sampleLabel();
+        key.setAttribute('aria-label', key.title);
+      }
+      nameKey();
+      window.addEventListener('beat-entry:kit-loaded', nameKey);
       const file = document.createElement('input');
       file.type = 'file';
       file.accept = 'audio/*,.wav';
@@ -107,13 +112,13 @@
         try {
           const changed = await window.beatDrums.setSample(lane.note, selected);
           if (attempt !== selection || !changed) return;
-          key.setAttribute('aria-label', label);
+          key.setAttribute('aria-label', sampleLabel());
           if (sampleStatus.dataset.note === String(lane.note)) sampleStatus.hidden = true;
         } catch {
           if (attempt !== selection) return;
-          key.setAttribute('aria-label', label + ' (could not load, retry)');
+          key.setAttribute('aria-label', sampleLabel() + ' (could not load, retry)');
           sampleStatus.dataset.note = lane.note;
-          sampleStatus.textContent = 'Could not read the ' + lane.name + ' sample. Choose another audio file.';
+          sampleStatus.textContent = 'Could not read the ' + nameFor(lane) + ' sample. Choose another audio file.';
           sampleStatus.hidden = false;
         }
       });
@@ -212,7 +217,7 @@
       for (const [row, lane] of lanes.entries()) {
         const strip = div('inpaint-row');
         strip.setAttribute('role', 'row');
-        strip.setAttribute('aria-label', lane.name);
+        strip.setAttribute('aria-label', nameFor(lane));
         for (let step = 0; step < steps; step++) {
           const button = document.createElement('button');
           button.className = 'inpaint-cell';
@@ -238,6 +243,19 @@
       const bar = Math.floor(hit.step / 16) * 16;
       return Math.max(bar, Math.min(bar + 15.5, Math.round(2 * (hit.step + (hit.offset ?? 0))) / 2));
     }
+    function nameCell(button) {
+      const { column, row } = button.dataset;
+      button.setAttribute('aria-label', nameFor(lanes[row]) + ', bar ' + (Math.floor(column / division) + 1)
+        + ', step ' + (column % division + 1) + (button.classList.contains('has-note') ? ', on' : ', off')
+        + (button.classList.contains('has-substeps') ? ', contains subdivisions' : ''));
+    }
+    window.addEventListener('beat-entry:kit-loaded', () => {
+      for (const [i, strip] of grid.querySelectorAll('.inpaint-row').entries()) {
+        strip.setAttribute('aria-label', nameFor(lanes[i]));
+      }
+      cells.forEach(nameCell);
+      sampleStatus.hidden = true;
+    });
     function drawNotes() {
       const notes = new Set(), subdivisions = new Set();
       for (const hit of region.events) {
@@ -247,14 +265,12 @@
         (column * 16 / division === time ? notes : subdivisions).add(key);
       }
       for (const button of cells) {
-        const { column, row, note } = button.dataset;
+        const { column, note } = button.dataset;
         const key = column + '/' + note;
         const on = notes.has(key);
         button.classList.toggle('has-note', on);
         button.classList.toggle('has-substeps', subdivisions.has(key));
-        button.setAttribute('aria-label', lanes[row].name + ', bar ' + (Math.floor(column / division) + 1)
-          + ', step ' + (column % division + 1) + (on ? ', on' : ', off')
-          + (subdivisions.has(key) ? ', contains subdivisions' : ''));
+        nameCell(button);
       }
       play.disabled = !region.events.length;
       if (playing) {

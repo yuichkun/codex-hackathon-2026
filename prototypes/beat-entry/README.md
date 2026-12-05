@@ -57,6 +57,8 @@ npm --prefix prototypes/beat-entry run dev -- --open
 
 ## サンプルとMIDI入力
 
+生成画面上部の4つの四角のボタン（**Import Beatmaker kit ZIP**）で、手元のNotorious KitのZIPをそのまま読み込める。プリセットが指定する8つのWAV、各音の再生範囲と音量を使う。読み込み後の音色は下からKick、Clap、Percussion、808、Synth、Closed Hat、Shaker、Ride。試聴・リージョン・外部MIDIで同じキットが鳴る。ZIPは端末のブラウザに保存され、同じブラウザ・同じURLで次に開いたときにも使える。
+
 Editの各行の左端にある楽器アイコンを押し、その音に使うオーディオファイルを選ぶ。ページを開いている間、全リージョンで同じキットを使う。標準の音を変更したい場合は、下記のWAVを差し替える。
 
 | MIDIノート番号 | 音色 | ファイル |

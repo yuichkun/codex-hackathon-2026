@@ -21,6 +21,8 @@ std::optional<Browser::Resource> loadResource(const juce::String& requestPath)
         {"/", "text/html", BinaryData::index_html, BinaryData::index_htmlSize},
         {"/app.js", "text/javascript", BinaryData::app_js, BinaryData::app_jsSize},
         {"/kit.js", "text/javascript", BinaryData::kit_js, BinaryData::kit_jsSize},
+        {"/beatmaker-kit.js", "text/javascript", BinaryData::beatmakerkit_js, BinaryData::beatmakerkit_jsSize},
+        {"/local-kit.js", "text/javascript", BinaryData::localkit_js, BinaryData::localkit_jsSize},
         {"/calibration-data.js", "text/javascript", BinaryData::calibrationdata_js, BinaryData::calibrationdata_jsSize},
         {"/calibration.js", "text/javascript", BinaryData::calibration_js, BinaryData::calibration_jsSize},
         {"/calibration.css", "text/css", BinaryData::calibration_css, BinaryData::calibration_cssSize},

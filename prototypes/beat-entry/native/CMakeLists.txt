@@ -12,6 +12,8 @@ juce_add_binary_data(BeatEntryPage SOURCES
     ../index.html
     ../app.js
     ../kit.js
+    ../beatmaker-kit.js
+    ../local-kit.js
     ../calibration-data.js
     ../calibration.js
     ../calibration.css

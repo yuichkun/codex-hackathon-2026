@@ -12,6 +12,10 @@
   const mixRange = 4;
   let enabling = 0;
   let enabled = false;
+  let importedKit = null;
+  let kitRevision = 0;
+  let preparingStock = null;
+  let finishStockWait;
 
   function audioContext() {
     if (!context) {
@@ -46,10 +50,10 @@
         voice.defaultBuffer = await decodeFile(voice.file);
         if (voice.fallback) {
           voice.fallback = null;
-          if (!voice.replacement) notifySample(voice.note);
+          if (!voice.replacement && !importedKit) notifySample(voice.note);
         }
       })().catch(error => {
-        if (!voice.replacement && !voice.fallback) throw error;
+        if (!voice.replacement && !voice.fallback && !importedKit) throw error;
       }).finally(() => {
         voice.loading = null;
       });
@@ -67,10 +71,11 @@
     const source = context.createBufferSource();
     const gain = context.createGain();
     const start = Math.max(context.currentTime, time);
-    const level = velocity / (127 * mixRange);
+    const imported = voice.replacement ? null : importedKit?.get(voice.note);
+    const level = velocity / (127 * mixRange) * (imported?.volume ?? 1);
     const colour = Number.isFinite(tone) ? 2 * Math.min(1, Math.max(0, tone)) - 1 : 0;
     const softLayer = velocity < 64 ? voice.softBuffer : null;
-    source.buffer = voice.replacement?.buffer ?? softLayer ?? voice.defaultBuffer ?? voice.fallback;
+    source.buffer = voice.replacement?.buffer ?? imported?.buffer ?? softLayer ?? voice.defaultBuffer ?? voice.fallback;
     gain.gain.value = level;
     let shelf;
     if (colour !== 0) {
@@ -94,7 +99,8 @@
       shelf?.disconnect();
       gain.disconnect();
     };
-    source.start(start);
+    if (imported) source.start(start, imported.offset, imported.duration);
+    else source.start(start);
     return source;
   }
 
@@ -109,8 +115,18 @@
     }
   }
 
-  function prepareKit() {
-    const ready = Promise.all(Array.from(voices.values(), loadDefault));
+  async function prepareKit() {
+    if (window.beatLocalKitReady) await window.beatLocalKitReady.catch(() => {});
+    if (importedKit) return;
+    if (preparingStock) return preparingStock;
+    // A local import can finish while a slow or offline stock fetch is pending.
+    preparingStock = new Promise((resolve, reject) => {
+      finishStockWait = resolve;
+      Promise.all(Array.from(voices.values(), loadDefault)).then(resolve, reject);
+    }).finally(() => {
+      preparingStock = null;
+      finishStockWait = null;
+    });
     for (const voice of voices.values()) {
       if (voice.softFile && !voice.softLoading) {
         // Start optional layers once, independently of the first playable hit.
@@ -119,7 +135,7 @@
           .catch(() => {});
       }
     }
-    return ready;
+    return preparingStock;
   }
 
   // Call from a user gesture. The resolved context exposes the audio clock.
@@ -166,6 +182,44 @@
     window.dispatchEvent(new CustomEvent('beat-entry:sample-replaced', { detail: { note, undo } }));
   }
 
+  async function setKit(entries) {
+    const revision = ++kitRevision;
+    if (!Array.isArray(entries) || entries.length !== voices.size) throw new TypeError('Expected one sample per drum lane');
+    const names = new Map();
+    for (const entry of entries) {
+      if (!entry || !voices.has(entry.note) || names.has(entry.note)) throw new RangeError('Invalid or duplicate drum lane');
+      const { name, bytes, start, end, volume } = entry;
+      if (typeof name !== 'string' || !name.trim() || !(bytes instanceof ArrayBuffer) || !bytes.byteLength)
+        throw new TypeError('Each lane needs a name and audio bytes');
+      if (![start, end, volume].every(Number.isFinite) || start < 0 || end > 1 || start >= end ||
+          volume < 0 || !Number.isFinite(Math.fround(volume))) throw new RangeError('Invalid sample trim or volume');
+      names.set(entry.note, name);
+    }
+    let decoded;
+    try {
+      // decodeAudioData may detach its input. The caller keeps its original bytes for saving locally.
+      const ctx = audioContext();
+      decoded = await Promise.all(entries.map(async ({ note, bytes, start, end, volume }) => {
+        const buffer = await ctx.decodeAudioData(bytes.slice(0));
+        if (!Number.isFinite(buffer.duration) || buffer.duration <= 0) throw new RangeError('Empty decoded sample');
+        return [note, { buffer, offset: start * buffer.duration, duration: (end - start) * buffer.duration, volume }];
+      }));
+    } catch (error) {
+      if (revision !== kitRevision) return false;
+      throw error;
+    }
+    if (revision !== kitRevision) return false;
+    importedKit = new Map(decoded);
+    for (const voice of voices.values()) {
+      voice.revision++;
+      voice.replacement = null;
+      voice.fallback = null;
+    }
+    finishStockWait?.();
+    window.dispatchEvent(new CustomEvent('beat-entry:kit-loaded', { detail: { names } }));
+    return true;
+  }
+
   async function setSample(note, sample) {
     const voice = voices.get(note);
     if (!voice) throw new RangeError('Unsupported drum note: ' + note);
@@ -190,7 +244,7 @@
       // A decode started before undo must not overwrite the restored sound.
       voice.revision++;
       voice.replacement = previous;
-      if (!previous && !voice.defaultBuffer && enabled) {
+      if (!previous && !importedKit && !voice.defaultBuffer && enabled) {
         // If the kit loaded using this replacement during an outage, keep a
         // playable buffer until the retry has restored the shipped sample.
         voice.fallback = buffer;
@@ -212,5 +266,5 @@
     return play(voice, velocity, time, tone);
   }
 
-  window.beatDrums = { prepareKit, enableAudio, send, setSample, schedule };
+  window.beatDrums = { prepareKit, enableAudio, send, setKit, setSample, schedule };
 })();

@@ -212,6 +212,29 @@ test('same-slot 32nds retain separate times and tones, including a live tone edi
   assert.deepEqual(hits.map(hit => hit.tone), [undefined, .92, undefined, .92]);
 });
 
+test('loading and restoring a kit switches all upcoming voices together and leaves current tails ringing', async () => {
+  const { transport, window, clock, audibleBefore } = setup();
+  const schedule = window.beatDrums.schedule;
+  let kit = 'original';
+  window.beatDrums.schedule = (...args) => {
+    const source = schedule(...args);
+    source.kit = kit;
+    return source;
+  };
+  const notes = [36,38,39,42,45,46,50,51];
+  const events = [0,1,2].flatMap(step => notes.map((note, i) => ({ step, note, velocity: 60 + i })));
+  await transport.play('arrangement', events, 16);
+  // The current sources have started but have not sent their ended event.
+  for (const [time, next] of [[.030, 'imported'], [.160, 'original']]) {
+    clock.currentTime = time;
+    kit = next;
+    window.dispatchEvent(new Event('beat-entry:kit-loaded'));
+  }
+  const hits = audibleBefore(.3);
+  assertPerformance(hits, events.map(e => [e.note, e.velocity, .025 + e.step * stepDuration]));
+  assert.deepEqual(hits.map(hit => hit.source.kit), events.map(e => e.step === 1 ? 'imported' : 'original'));
+});
+
 test('editing a tom pickup during playback leaves the seven other TR voices intact', async () => {
   const { transport, runThrough, audibleBefore } = setup();
   const notes = [51,46,42,50,45,39,38,36];

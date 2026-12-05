@@ -66,13 +66,12 @@
         if (i % perBeat === 0) number.classList.add('sequence-beat-start');
         content.append(number);
       }
-      for (const [rowIndex, { note, name }] of voices.entries()) {
+      for (const [rowIndex, { note }] of voices.entries()) {
         const row = document.createElement('div');
         row.className = 'sequence-row';
         row.setAttribute('role', 'group');
-        row.setAttribute('aria-label', name);
         row.style.setProperty('--row', rowIndex + 2);
-        row.append(label('sequence-voice', name));
+        row.append(label('sequence-voice', ''));
         for (let i = 0; i < division; i++) {
           const time = i * 16 / division;
           const cell = document.createElement('button');
@@ -82,7 +81,6 @@
           cell.dataset.note = note;
           cell.dataset.step = time;
           cell.style.gridColumn = i + 2;
-          cell.setAttribute('aria-label', name + ', beat ' + (1 + Math.floor(i / perBeat)) + ', step ' + (1 + i % perBeat));
           cell.setAttribute('aria-pressed', 'false');
           cell.tabIndex = cells.length === focusIndex ? 0 : -1;
           cells.push(cell);
@@ -91,9 +89,26 @@
         content.append(row);
       }
       matrix.replaceChildren(content);
+      refreshNames();
       draw();
       if (restoreFocus) cells[focusIndex].focus();
     }
+
+    function refreshNames() {
+      const perBeat = division / 4;
+      const rows = matrix.querySelectorAll('.sequence-row');
+      for (const [index, row] of rows.entries()) {
+        const voice = voices[index];
+        const name = window.beatLocalKit?.nameFor(voice) || voice.name;
+        row.setAttribute('aria-label', name);
+        const label = row.querySelector('.sequence-voice');
+        label.textContent = label.title = name;
+        for (const [i, cell] of row.querySelectorAll('.sequence-cell').entries()) {
+          cell.setAttribute('aria-label', name + ', beat ' + (1 + Math.floor(i / perBeat)) + ', step ' + (1 + i % perBeat));
+        }
+      }
+    }
+    window.addEventListener('beat-entry:kit-loaded', refreshNames);
 
     function draw() {
       const on = new Set(), substeps = new Set();

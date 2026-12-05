@@ -147,5 +147,6 @@
   window.addEventListener('beat-entry:sample-replaced', ({ detail }) => {
     reschedule(playing, hit => hit.event.note !== detail.note);
   });
+  window.addEventListener('beat-entry:kit-loaded', () => reschedule(playing));
   window.addEventListener('pagehide', () => stop());
 })();
