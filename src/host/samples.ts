@@ -122,7 +122,7 @@ async function mp3Duration(read: ReadHeader, size: number): Promise<number> {
       if (byte >= 128) return 0;
       offset = offset * 128 + byte;
     }
-    offset += tag[3] === 4 && (tag[5]! & 0x10) ? 20 : 10;
+    offset += tag[3] === 4 && tag[5]! & 0x10 ? 20 : 10;
   }
   let duration = 0;
   while (offset + 4 <= size) {
@@ -141,14 +141,14 @@ async function mp3Duration(read: ReadHeader, size: number): Promise<number> {
     const seconds = (mpeg1 ? 1152 : 576) / rate;
     if (duration === 0) {
       const mono = ((bits >>> 6) & 3) === 3;
-      const sideInfo = mpeg1 ? (mono ? 17 : 32) : (mono ? 9 : 17);
+      const sideInfo = mpeg1 ? (mono ? 17 : 32) : mono ? 9 : 17;
       const crc = bits & 0x10000 ? 0 : 2;
       const index = await read(offset + 4 + crc + sideInfo, 12);
       const signature = index.toString('latin1', 0, 4);
       if (
         index.length === 12 &&
         (signature === 'Xing' || signature === 'Info') &&
-        (index.readUInt32BE(4) & 1)
+        index.readUInt32BE(4) & 1
       ) {
         const count = index.readUInt32BE(8);
         if (count > 0 && count <= size / 24) return count * seconds;
