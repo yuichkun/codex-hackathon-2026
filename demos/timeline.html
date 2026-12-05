@@ -1,0 +1,78 @@
+<!doctype html>
+<!-- Standalone timeline demo with an arrangement and its transaction inspector. -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Timeline · Arrangement demo</title>
+    <style>
+      #demo {
+        width: min(1440px, 100%);
+        margin: 0 auto;
+        padding: clamp(16px, 4vw, 64px);
+      }
+
+      .demo-heading,
+      .inspector-heading {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 8px 24px;
+      }
+
+      .demo-heading {
+        margin-bottom: 24px;
+      }
+      .demo-heading h1,
+      .inspector-heading h2 {
+        margin: 0;
+      }
+      .demo-heading h1 {
+        font-size: clamp(28px, 4vw, 44px);
+        letter-spacing: -0.055em;
+      }
+      .inspector-heading h2 {
+        font-size: 17px;
+        letter-spacing: -0.025em;
+      }
+      .summary,
+      .count {
+        font: 12px var(--mono);
+        color: var(--muted);
+      }
+
+      .guide {
+        margin: 12px 0 32px;
+        max-width: 74ch;
+        line-height: 1.6;
+        color: var(--muted);
+      }
+
+      .inspector-heading {
+        padding: 16px 0 12px;
+        border-top: 1px solid var(--line);
+      }
+
+      #demo pre {
+        margin: 0;
+        padding: 16px;
+        max-height: 260px;
+        overflow: auto;
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        font: 12px/1.5 var(--mono);
+        user-select: text;
+      }
+
+      .error {
+        color: var(--warning);
+      }
+    </style>
+  </head>
+  <body>
+    <main id="demo"></main>
+    <script type="module" src="./timeline.ts"></script>
+  </body>
+</html>
