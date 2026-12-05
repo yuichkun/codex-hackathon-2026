@@ -1,14 +1,37 @@
 <!-- Hosts the arrangement, transport and focused note editor for the current project. -->
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted } from 'vue';
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { getHost } from '../host/index.ts';
 import { createAppState } from './app-state.ts';
+import AiPanel from './views/AiPanel.vue';
 import PianoRollView from './views/PianoRollView.vue';
 import TimelineView from './views/TimelineView.vue';
 import TransportBar from './views/TransportBar.vue';
 
 const state = createAppState(getHost());
 const { project, session, focusedRegion, history, canUndo, canRedo, engineKind, error } = state;
+const { status, items, busy } = state.ai;
+const editor = ref<HTMLElement>();
+
+// A tool can create a clip and edit it again before Vue renders either transaction.
+watch(
+  state.aiChangedRegions,
+  async (ids) => {
+    await nextTick();
+    for (const id of ids) {
+      const clip = editor.value?.querySelector(`[data-region-id="${CSS.escape(id)}"]`);
+      clip?.animate(
+        [
+          { boxShadow: 'inset 0 0 0 3px var(--ai)', offset: 0 },
+          { boxShadow: 'inset 0 0 0 3px var(--ai)', offset: 0.8 },
+          { boxShadow: 'inset 0 0 0 3px transparent' },
+        ],
+        2800,
+      );
+    }
+  },
+  { flush: 'sync' },
+);
 
 function onKeyDown(event: KeyboardEvent) {
   if (event.defaultPrevented || event.isComposing || event.altKey) return;
@@ -67,7 +90,7 @@ onBeforeUnmount(() => {
         @save="state.save"
       />
     </header>
-    <main>
+    <main ref="editor">
       <TimelineView
         :project="project"
         :session="session"
@@ -87,16 +110,32 @@ onBeforeUnmount(() => {
       />
       <p v-else class="empty-editor">Select a note region to open the piano roll.</p>
     </main>
+    <aside class="assistant">
+      <AiPanel
+        :status="status"
+        :items="items"
+        :busy="busy"
+        @send="state.ai.send"
+        @steer="state.ai.steer"
+        @stop="state.ai.stop"
+        @keydown.space.stop
+      />
+    </aside>
     <p v-if="error" role="alert" class="error">{{ error }}</p>
   </div>
 </template>
 
 <style scoped>
 .studio {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(260px, 24vw, 380px);
+  grid-template-rows: auto 1fr;
+  align-items: start;
   min-height: 100%;
   background: var(--panel);
 }
 .project-bar {
+  grid-column: 1 / -1;
   display: grid;
   grid-template-columns: minmax(80px, max-content) minmax(0, 1fr);
   align-items: center;
@@ -128,6 +167,13 @@ main {
 main > * {
   min-width: 0;
 }
+.assistant {
+  height: clamp(320px, 70vh, 740px);
+  margin: 12px 12px 12px 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
 .empty-editor {
   margin: 0;
   padding: 36px 16px;
@@ -150,6 +196,15 @@ main > * {
   color: var(--warning);
   background: var(--bg);
 }
+@media (max-width: 960px) {
+  .studio {
+    display: block;
+  }
+  .assistant {
+    margin: 0 12px 12px;
+    height: clamp(300px, 50vh, 480px);
+  }
+}
 @media (max-width: 700px) {
   .project-bar {
     position: static;
@@ -166,6 +221,9 @@ main > * {
   main {
     gap: 8px;
     padding: 8px;
+  }
+  .assistant {
+    margin: 0 8px 8px;
   }
 }
 </style>

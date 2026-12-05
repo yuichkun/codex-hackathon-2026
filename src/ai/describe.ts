@@ -63,15 +63,19 @@ function targetName(target: LineTarget): string {
   }
 }
 
-export function describeProject(project: Project, session: Session): string {
+export function describeContext(project: Project, session: Session): string {
   const { meter, loop } = project;
   const { selection } = session;
-  const lines = [
+  return [
     `${JSON.stringify(project.name)}, ${project.tempoBpm} BPM, ${meter.numerator}/${meter.denominator}, ${project.bars} bars. Times in quarter notes.`,
     `Loop ${loop.enabled ? 'on' : 'off'} ${range(loop.start, loop.length)}`,
     `Playhead ${quarters(session.playhead)} (${session.playing ? 'playing' : 'stopped'}${session.recording ? ', recording' : ''}), open region ${session.focusedRegion ?? 'none'}, armed track ${session.armedTrack ?? 'none'}`,
     `Selection: tracks ${selection.tracks.join(', ') || 'none'}, regions ${selection.regions.join(', ') || 'none'}, notes ${selection.notes.join(', ') || 'none'}, range ${selection.range ? range(selection.range.start, selection.range.length) : 'none'}`,
-  ];
+  ].join('\n');
+}
+
+export function describeProject(project: Project, session: Session): string {
+  const lines = [describeContext(project, session)];
   if (project.tracks.length === 0) lines.push('No tracks.');
   for (const track of project.tracks) {
     lines.push(
