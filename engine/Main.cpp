@@ -9,6 +9,9 @@
 // arrives on its own thread and is queued for the audio thread.
 #include <juce_audio_utils/juce_audio_utils.h>
 
+#include <cerrno>
+#include <poll.h>
+
 using namespace juce;
 
 namespace
@@ -262,6 +265,18 @@ public:
         const auto error = devices.initialiseWithDefaultDevices (0, 2);
         if (error.isNotEmpty())
             Logger::writeToLog ("audio device: " + error);
+
+        // A small buffer, so a key sounds as it is pressed: the default (512 frames on a Mac) is felt
+        // as a lag. ENGINE_BUFFER=<frames> in the environment overrides it, for when a heavy plugin crackles.
+        if (devices.getCurrentAudioDevice() != nullptr)
+        {
+            auto setup = devices.getAudioDeviceSetup();
+            setup.bufferSize = jlimit (32, 2048, SystemStats::getEnvironmentVariable ("ENGINE_BUFFER", "128").getIntValue());
+            const auto refused = devices.setAudioDeviceSetup (setup, true);
+            if (refused.isNotEmpty())
+                Logger::writeToLog ("audio buffer: " + refused);
+        }
+
         devices.addAudioCallback (this);
 
         openMidiInputs();
@@ -294,6 +309,8 @@ public:
     {
         sampleRate = device->getCurrentSampleRate();
         blockSize = device->getCurrentBufferSizeSamples();
+        Logger::writeToLog ("audio device: " + device->getName() + ", " + String (sampleRate, 0) + " Hz, "
+                            + String (blockSize) + " frames");
         for (auto& [id, slot] : slots)
             if (slot->ready)
                 slot->plugin->prepareToPlay (sampleRate, blockSize);
@@ -766,8 +783,37 @@ public:
     {
         const auto line = JSON::toString (var (event.get()), true) + "\n";
         const ScopedLock lock (clientLock);
-        if (client != nullptr && client->isConnected())
-            client->write (line.toRawUTF8(), (int) line.getNumBytesAsUTF8());
+        if (client == nullptr || ! client->isConnected())
+            return;
+
+        // The link thread reads without blocking, and that makes the socket non-blocking for writes
+        // too: one write takes only what fits in the socket's buffer. A plugin's parameter list is
+        // longer than that, so keep writing until the whole line is out.
+        auto* bytes = line.toRawUTF8();
+        auto left = (int) line.getNumBytesAsUTF8();
+        const auto giveUpAt = Time::getMillisecondCounter() + 5000;
+
+        while (left > 0)
+        {
+            const auto wrote = client->write (bytes, left);
+            if (wrote > 0)
+            {
+                bytes += wrote;
+                left -= wrote;
+                continue;
+            }
+
+            // Half a line would break every line after it: when the host stops reading, hang up.
+            const auto full = wrote < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR);
+            if (! full || Time::getMillisecondCounter() > giveUpAt)
+            {
+                client->close();
+                return;
+            }
+
+            pollfd waiting { client->getRawSocketHandle(), POLLOUT, 0 };
+            poll (&waiting, 1, 50);
+        }
     }
 
     void fail (const String& message, const var& re = var())

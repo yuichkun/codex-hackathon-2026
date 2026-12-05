@@ -51,6 +51,11 @@ vp test && vp check && vp run typecheck
 
 エンジンはVSTを読み込むので、Macで動く。動くバイナリをrepoに置く（[architecture.md](architecture.md) の「エンジンのバイナリ」）ので、ふだんはビルドしない。
 
+鍵盤を弾いてすぐ鳴るように、エンジンは音声デバイスを128フレームで開く。開いた大きさは、アプリを起こしたターミナルに `audio device: …, 128 frames` と出る。
+
+- 重い音源で音が途切れるときは、大きくして起こす: `ENGINE_BUFFER=256 vp run app`。
+- Bluetoothのイヤホンは、それだけで0.1秒以上遅れる。弾くときは、有線のイヤホンか本体のスピーカーを使う。
+
 エンジンを自分でビルドする人だけ、次が要る。
 
 ```bash
