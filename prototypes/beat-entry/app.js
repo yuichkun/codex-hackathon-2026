@@ -34,7 +34,16 @@
       region.recommendation = recommendation;
     });
   });
-  const previews = setupCandidates(editor.querySelector('.candidate-strip'), { onApply: applyPreview, transport });
+  const previews = setupCandidates(editor.querySelector('.candidate-strip'), {
+    onApply: applyPreview,
+    onToggleRight() {
+      const region = current();
+      if (!region?.candidates[3]) return;
+      region.rightIndex = region.rightIndex === 3 ? 2 : 3;
+      showCandidates(region);
+    },
+    transport
+  });
   const edit = setupInpaint(editor.querySelector('.inpaint-host'), { onRegenerate: repaint, onChangeNote: toggleNote, onDivisionChange: changeDivision, transport });
   const examplesButton = editor.querySelector('.performance-examples');
   const importButton = editor.querySelector('.performance-import');
@@ -130,7 +139,7 @@
     createRegion(slot) {
       remember(slot, () => regions.delete(slot));
       return { bars: 1, gridDivision: 16, recommendation: null, inputEvents: [], direction: { density: 0.5, tension: 0.5 },
-        events: [], confirmed: null, candidates: [], chosen: null, applied: false, paintSeed: 0 };
+        events: [], confirmed: null, candidates: [], chosen: null, rightIndex: 2, applied: false, paintSeed: 0 };
     },
     openRegion,
     onLengthChange(slot, length) {
@@ -256,13 +265,24 @@
             || region.inputEvents !== input || region.direction !== direction) return;
           request = null;
           region.recommendation = { input, direction, plan };
-          region.candidates = window.beatSequence.generate(input, direction, plan);
+          region.candidates = generateCandidates(input, direction, plan);
           showCandidates(region);
         });
       } catch {
         if (request === job) request = null;
       }
     }, 250);
+  }
+
+  function generateCandidates(input, direction, plan) {
+    const sequence = window.beatSequence;
+    const candidates = sequence.generate(input, direction, plan);
+    const third = sequence.shortlist(input, direction, plan)[2];
+    if (third) {
+      const alternate = sequence.audition(input, direction, plan, third.id);
+      if (alternate?.length && !candidates.some(candidate => sameBar(candidate, alternate))) candidates.push(alternate);
+    }
+    return candidates;
   }
 
   function updateCandidates() {
@@ -272,7 +292,7 @@
       region.recommendation = null;
     }
     region.candidates = region.inputEvents.length
-      ? window.beatSequence.generate(region.inputEvents, region.direction, region.recommendation?.plan) : [];
+      ? generateCandidates(region.inputEvents, region.direction, region.recommendation?.plan) : [];
     showCandidates(region);
     requestRecommendation(region);
   }
@@ -280,8 +300,8 @@
   function showCandidates(region) {
     if (!region.candidates.length) return previews.hide();
     const chosen = region.chosen;
-    const choiceMatches = chosen !== null && sameBar(region.events, region.candidates[chosen]);
-    previews.show(region.candidates, choiceMatches ? chosen : null);
+    const choiceMatches = region.candidates[chosen] && sameBar(region.events, region.candidates[chosen]);
+    previews.show(region.candidates, choiceMatches ? chosen : null, region.rightIndex);
   }
 
   function sameBar(events, candidate) {
@@ -312,7 +332,9 @@
     const region = current();
     const candidate = region.candidates[index];
     if (!region.applied || region.chosen !== index || !sameBar(region.events, candidate)) {
-      rememberFields(activeSlot, 'events', 'chosen', 'applied');
+      const { events, chosen, applied } = region;
+      const rightIndex = chosen === 3 || chosen === 2 ? chosen : region.rightIndex;
+      remember(activeSlot, () => Object.assign(region, { events, chosen, applied, rightIndex }));
     }
     const firstBar = candidate.map(event => ({ ...event }));
     region.events = [...firstBar, ...region.events.filter(event => event.step >= 16)];

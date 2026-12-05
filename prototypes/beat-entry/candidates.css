@@ -78,3 +78,8 @@
 @media (pointer: coarse) {
   .candidate-actions button { min-height: 44px; }
 }
+
+.candidate-actions:has(.candidate-alternate:not([hidden])) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.candidate-alternate { border-left: 1px solid #e4e4e1; }
+.candidate-alternate::before { content: '⇄'; font: 18px/1 system-ui, sans-serif; }
+.candidate-alternate[aria-pressed="true"] { background: #e3e3df; }

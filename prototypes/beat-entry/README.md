@@ -100,6 +100,8 @@ cmake --build /tmp/beat-entry-build --config Release --target BeatEntry
 
 `beatSequence.shortlist(events, pad, plan)` は近い演奏を最大3件、端末内だけで使うIDとスコアで返す。`beatSequence.audition(events, pad, plan, id)` で各候補を比較できる。`generate(...)[1]` は入力そのもの。十分に近い演奏が見つからない場合の外側候補には従来の生成器を使う。
 
+画面ではフォルダの「Import performance MIDI」で手元のMIDIをビートとして読み込み、シーケンサーに打ち込む。中央の再生ボタンで自分の入力、左で候補1、右で候補2を聴ける。異なる3つ目の候補があるときは右の「⇄」で切り替えられる。試聴中も切り替えられ、チェックを押すとその演奏がリージョンに入る。
+
 以下をこのディレクトリで実行すると、同じ入力と16通りのスタイル指定について、実験前の `8a6c014` と比較できる。既定の比較にはスクリプト内で作る16本の合成MIDIを使う。外部APIやダウンロードは不要。
 
 ```sh

@@ -10,7 +10,7 @@
     return node;
   }
 
-  function setupCandidates(container, { onApply, transport, notes = window.beatKit.map(voice => voice.note) }) {
+  function setupCandidates(container, { onApply, onToggleRight, transport, notes = window.beatKit.map(voice => voice.note) }) {
     const rows = new Map(notes.map((note, row) => [note, row]));
     const cards = [];
     let active = null;
@@ -61,7 +61,7 @@
 
     function select(selectedIndex) {
       for (const card of cards) {
-        const selected = selectedIndex === card.index;
+        const selected = selectedIndex === card.choice;
         card.root.classList.toggle('selected', selected);
         card.apply.setAttribute('aria-pressed', String(selected));
       }
@@ -72,7 +72,7 @@
     container.setAttribute('aria-label', 'Rhythm candidates');
     container.hidden = true;
     for (let index = 0; index < 3; index++) {
-      const name = 'Candidate ' + (index + 1);
+      const name = onToggleRight ? ['Recommendation 1', 'Original', 'Recommendation 2'][index] : 'Candidate ' + (index + 1);
       const root = element('div', 'rhythm-candidate');
       root.setAttribute('role', 'group');
       root.setAttribute('aria-label', name);
@@ -96,7 +96,7 @@
       play.type = apply.type = 'button';
       apply.setAttribute('aria-label', 'Apply ' + name + ' to region');
       apply.setAttribute('aria-pressed', 'false');
-      const card = { index, owner: 'candidate-' + index, root, cells, cursor, play, apply,
+      const card = { choice: index, owner: 'candidate-' + index, root, cells, cursor, play, apply,
         playLabel: 'Play ' + name, stopLabel: 'Stop ' + name,
         events: [], velocities: new Uint8Array(cells.length) };
       cards.push(card);
@@ -104,10 +104,20 @@
       play.addEventListener('click', () => audition(card));
       apply.addEventListener('click', () => {
         stop();
-        select(index);
-        onApply(index);
+        select(card.choice);
+        onApply(card.choice);
       });
-      actions.append(play, apply);
+      actions.append(play);
+      if (index === 2 && onToggleRight) {
+        const toggle = element('button', 'candidate-alternate');
+        toggle.type = 'button';
+        toggle.setAttribute('aria-label', 'Use third recommendation');
+        toggle.hidden = true;
+        toggle.addEventListener('click', onToggleRight);
+        actions.append(toggle);
+        card.toggle = toggle;
+      }
+      actions.append(apply);
       root.append(roll, actions);
       container.append(root);
     }
@@ -140,8 +150,22 @@
     }
 
     return {
-      show(patterns, selectedIndex) {
-        cards.forEach((card, index) => redraw(card, patterns[index]));
+      show(patterns, selectedIndex, rightIndex = 2) {
+        const right = cards[2];
+        if (right.toggle) {
+          const alternate = patterns.length > 3 && rightIndex === 3;
+          right.choice = alternate ? 3 : 2;
+          right.toggle.hidden = patterns.length < 4;
+          right.toggle.setAttribute('aria-pressed', String(alternate));
+          right.toggle.title = alternate ? 'Return to recommendation 2' : 'Compare recommendation 3';
+          const name = 'Recommendation ' + right.choice;
+          right.root.setAttribute('aria-label', name);
+          right.apply.setAttribute('aria-label', 'Apply ' + name + ' to region');
+          right.playLabel = 'Play ' + name;
+          right.stopLabel = 'Stop ' + name;
+          setPlaying(right, active === right);
+        }
+        cards.forEach(card => redraw(card, patterns[card.choice]));
         select(selectedIndex);
         container.hidden = false;
       },
