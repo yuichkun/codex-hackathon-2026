@@ -1,4 +1,28 @@
 <!-- Positions a pair of normalized values on a pad, with precise inputs for both axes. -->
+<script lang="ts">
+function unit(value: number) {
+  return Math.round(Math.min(1, Math.max(0, value)) * 1000) / 1000;
+}
+
+export function readAxisEdit(
+  input: Pick<HTMLInputElement, 'value' | 'valueAsNumber'>,
+  position: readonly [number, number],
+  axis: number,
+): [number, number] | undefined {
+  const current = position[axis];
+  if (current === undefined) return;
+  const raw = input.valueAsNumber;
+  if (!Number.isFinite(raw) || unit(raw) === unit(current)) {
+    input.value = String(current);
+    return;
+  }
+  const next: [number, number] = [...position];
+  next[axis] = unit(raw);
+  input.value = String(next[axis]);
+  return next;
+}
+</script>
+
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import type { XYControl } from '../kit.ts';
@@ -14,10 +38,6 @@ const position = computed<[number, number]>(
     ],
 );
 let pointer: number | null = null;
-
-function unit(value: number) {
-  return Math.round(Math.min(1, Math.max(0, value)) * 1000) / 1000;
-}
 
 function update(event: PointerEvent, live: boolean) {
   if (event.pointerId !== pointer) return;
@@ -38,20 +58,24 @@ function start(event: PointerEvent) {
   update(event, true);
 }
 
-function finishInterrupted(event: PointerEvent) {
-  if (event.pointerId !== pointer || !dragging.value) return;
+function finishGesture() {
+  if (!dragging.value) return;
   const next = dragging.value;
   pointer = null;
   dragging.value = null;
   emit('change', next, { live: false });
 }
 
+function finishInterrupted(event: PointerEvent) {
+  if (event.pointerId === pointer) finishGesture();
+}
+
+defineExpose({ finishGesture });
+
 function setAxis(event: Event, axis: number) {
   const input = event.currentTarget as HTMLInputElement;
-  const next: [number, number] = [...position.value];
-  if (Number.isFinite(input.valueAsNumber)) next[axis] = unit(input.valueAsNumber);
-  input.value = String(next[axis]);
-  emit('change', next, { live: false });
+  const next = readAxisEdit(input, position.value, axis);
+  if (next) emit('change', next, { live: false });
 }
 </script>
 

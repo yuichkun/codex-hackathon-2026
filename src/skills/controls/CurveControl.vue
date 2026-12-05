@@ -49,13 +49,19 @@ function start(event: PointerEvent) {
   draw(event, true);
 }
 
-function finishInterrupted(event: PointerEvent) {
-  if (event.pointerId !== pointer || !drawing.value) return;
+function finishGesture() {
+  if (!drawing.value) return;
   const values = drawing.value;
   pointer = null;
   drawing.value = null;
   emit('change', values, { live: false });
 }
+
+function finishInterrupted(event: PointerEvent) {
+  if (event.pointerId === pointer) finishGesture();
+}
+
+defineExpose({ finishGesture });
 
 function setSample(index: number, event: Event) {
   const input = event.currentTarget as HTMLInputElement;

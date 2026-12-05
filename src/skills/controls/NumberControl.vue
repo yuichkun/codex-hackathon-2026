@@ -13,9 +13,12 @@ function preview(event: Event) {
 
 function commit() {
   if (pending === undefined) return;
-  emit('change', pending, { live: false });
+  const value = pending;
   pending = undefined;
+  emit('change', value, { live: false });
 }
+
+defineExpose({ finishGesture: commit });
 </script>
 
 <template>

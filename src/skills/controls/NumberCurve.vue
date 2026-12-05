@@ -4,6 +4,31 @@
 import type { CurvePoint } from '../../core/schema.ts';
 import type { NumberControl } from '../kit.ts';
 
+// Time is a fraction of a single region. Allow a few rounding errors in that unit.
+function samePosition(a: number, b: number) {
+  return Math.abs(a - b) <= Number.EPSILON * 4;
+}
+
+function canonicalPosition(at: number) {
+  // Arrow keys advance one percent. Snap only roundoff next to that grid;
+  // pointer edits and existing automation can have arbitrary precision.
+  const percent = Math.round(at * 100) / 100;
+  return samePosition(at, percent) ? percent : at;
+}
+
+export function orderedPoints(points: readonly CurvePoint[]): CurvePoint[] {
+  const ordered = points
+    .map((point) => {
+      const at = canonicalPosition(point.at);
+      return at === point.at ? point : { ...point, at };
+    })
+    .sort((a, b) => a.at - b.at);
+  return ordered.filter((point, i) => {
+    const next = ordered[i + 1];
+    return !next || !samePosition(point.at, next.at);
+  });
+}
+
 export function boundPoint(
   { min, max, step }: NumberControl,
   at: number,
@@ -11,7 +36,7 @@ export function boundPoint(
 ): CurvePoint {
   const snapped = step > 0 ? min + step * Math.round((value - min) / step) : value;
   return {
-    at: Math.max(0, Math.min(1, at)),
+    at: canonicalPosition(Math.max(0, Math.min(1, at))),
     value: Math.min(max, Math.max(min, Number(snapped.toPrecision(12)))),
   };
 }
@@ -22,13 +47,16 @@ export function replacePoint(
   point: CurvePoint,
 ): CurvePoint[] {
   // At a shared position the newly edited point takes precedence.
-  const remaining = points.filter((p, i) => i !== index && p.at !== point.at);
-  return [...remaining, point].sort((a, b) => a.at - b.at);
+  const at = canonicalPosition(point.at);
+  const remaining = points.filter(
+    (p, i) => i !== index && !samePosition(canonicalPosition(p.at), at),
+  );
+  return orderedPoints([...remaining, point]);
 }
 
 export function midpoint(control: NumberControl, points: readonly CurvePoint[]): CurvePoint {
   // Split the widest interval. Outside the drawn portion, the line holds its nearest value.
-  const ordered = points.toSorted((a, b) => a.at - b.at);
+  const ordered = orderedPoints(points);
   let left = { at: 0, value: ordered[0]?.value ?? control.default };
   const end = { at: 1, value: ordered.at(-1)?.value ?? control.default };
   let widest = -1;
@@ -62,8 +90,9 @@ const drag = ref<{
   origin: CurvePoint;
   preview: CurvePoint;
 }>();
+const sourcePoints = computed(() => orderedPoints(props.points));
 const points = computed(() => {
-  const result = [...props.points].sort((a, b) => a.at - b.at);
+  const result = [...sourcePoints.value];
   if (drag.value) result[drag.value.index] = drag.value.preview;
   return result;
 });
@@ -82,7 +111,7 @@ watch(
   () => props.points,
   () => {
     drag.value = undefined;
-    selected.value = Math.min(selected.value, Math.max(0, props.points.length - 1));
+    selected.value = Math.min(selected.value, Math.max(0, sourcePoints.value.length - 1));
   },
 );
 
@@ -147,7 +176,7 @@ function pointerEnd(event: PointerEvent) {
   if (event.clientX !== gesture.startX || event.clientY !== gesture.startY) pointerMove(event);
   else gesture.preview = gesture.origin;
   if (
-    gesture.index >= props.points.length ||
+    gesture.index >= sourcePoints.value.length ||
     gesture.preview.at !== gesture.origin.at ||
     gesture.preview.value !== gesture.origin.value
   )

@@ -1,6 +1,6 @@
 <!-- The ready-made controls for a skill region. The parent owns its values, curves and history. -->
 <script setup lang="ts">
-import { computed, type Component } from 'vue';
+import { computed, onBeforeUnmount, useTemplateRef, type Component } from 'vue';
 import type { ControlValue, CurvePoint, SkillSource } from '../../core/schema.ts';
 import type { Control, Controls, NumberControl as NumberSpec } from '../../skills/kit.ts';
 import NumberControl from '../../skills/controls/NumberControl.vue';
@@ -14,6 +14,7 @@ import StepsControl from '../../skills/controls/StepsControl.vue';
 import SeedControl from '../../skills/controls/SeedControl.vue';
 import TextControl from '../../skills/controls/TextControl.vue';
 import NumberCurve from '../../skills/controls/NumberCurve.vue';
+import { controlValue } from '../../skills/controls/controlValue.ts';
 
 const props = defineProps<{
   skill: { title: string; description: string; controls: Controls };
@@ -53,8 +54,24 @@ const groups = computed(() => {
 });
 
 function valueFor(name: string, control: Control) {
-  return Object.hasOwn(props.source.values, name) ? props.source.values[name] : control.default;
+  const saved = Object.hasOwn(props.source.values, name) ? props.source.values[name] : undefined;
+  return controlValue(control, saved);
 }
+
+// A panel can close before the pointer is released. End each active preview while its
+// region is still attached, so the parent can close that edit in its undo history.
+const inputs = useTemplateRef<{ finishGesture?: () => void }[]>('inputs');
+
+function finishGestures() {
+  for (const input of inputs.value ?? []) input.finishGesture?.();
+}
+
+function detach() {
+  finishGestures();
+  emit('detach');
+}
+
+onBeforeUnmount(finishGestures);
 
 function toggleCurve(name: string, control: NumberSpec, enabled: boolean) {
   if (!enabled) {
@@ -82,7 +99,7 @@ function toggleCurve(name: string, control: NumberSpec, enabled: boolean) {
         <p v-if="skill.description">{{ skill.description }}</p>
       </div>
       <div class="header-actions">
-        <button type="button" class="detach" @click="emit('detach')">Detach</button>
+        <button type="button" class="detach" @click="detach">Detach</button>
         <span
           v-if="Object.keys(skill.controls).some((name) => !source.touched.includes(name))"
           class="legend"
@@ -110,6 +127,7 @@ function toggleCurve(name: string, control: NumberSpec, enabled: boolean) {
           </div>
           <component
             :is="components[control.kind]"
+            ref="inputs"
             :control="control"
             :value="valueFor(name, control)"
             @change="
