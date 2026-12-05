@@ -1,0 +1,23 @@
+cmake_minimum_required(VERSION 3.22...3.31)
+project(BeatEntry VERSION 0.1.0 LANGUAGES C CXX)
+
+include(FetchContent)
+# JUCE 8.0.17-security
+FetchContent_Declare(JUCE
+    URL https://codeload.github.com/juce-framework/JUCE/tar.gz/e548e97a54a083acbfc330d584419fd074409045
+    URL_HASH SHA256=313d076c2398157555077215fc875b59c3dde5be61606a6882816027246fbcb3)
+FetchContent_MakeAvailable(JUCE)
+
+juce_add_binary_data(BeatEntryPage SOURCES ../index.html)
+juce_add_gui_app(BeatEntry
+    PRODUCT_NAME BeatEntry
+    BUNDLE_ID org.codexhackathon.beatentry
+    NEEDS_WEB_BROWSER TRUE
+    NEEDS_WEBVIEW2 TRUE)
+target_sources(BeatEntry PRIVATE Main.cpp)
+target_compile_features(BeatEntry PRIVATE cxx_std_17)
+target_compile_definitions(BeatEntry PRIVATE
+    JUCE_USE_CURL=0
+    JUCE_WEB_BROWSER=1
+    $<$<PLATFORM_ID:Windows>:JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1>)
+target_link_libraries(BeatEntry PRIVATE BeatEntryPage juce::juce_gui_extra)

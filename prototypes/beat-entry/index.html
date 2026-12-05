@@ -3,11 +3,96 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <!-- An empty title makes browsers display the URL in the tab. -->
+    <!-- Without a title some browsers print the URL in the tab. -->
     <title>&#x200B;</title>
     <link rel="icon" href="data:,">
+    <style>
+      :root { color-scheme: light; --paper: #fafaf9; --line: #c8c8c5; --ink: #222221; }
+      * { box-sizing: border-box; }
+      body { margin: 0; color: var(--ink); background: var(--paper); }
+      button { appearance: none; background: none; border: 0; padding: 0; color: inherit; cursor: pointer; touch-action: manipulation; }
+      button:focus-visible { outline: 2px solid var(--ink); outline-offset: -3px; }
+      #beat-entry { min-height: 100vh; min-height: 100svh; display: grid; place-items: center; padding: clamp(14px, 5vw, 90px); }
+      .timeline { width: min(100%, 1120px); }
+      .timeline, dialog { border: 1px solid var(--line); background: white; border-radius: 8px; overflow: hidden; }
+      .ruler, .lane { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); }
+      .ruler { height: 31px; align-items: end; background: #f5f5f3; border-bottom: 1px solid var(--line); }
+      .ruler > i { position: relative; height: 6px; border-left: 1px solid #8c8c88;
+        background: repeating-linear-gradient(to right, transparent 0 calc(25% - 1px), #c8c8c5 calc(25% - 1px) 25%) bottom left / 100% 4px no-repeat; }
+      .ruler > i::before { content: ""; position: absolute; left: -1px; bottom: 0; width: 1px; height: 13px; background: #777773; }
+      .ruler > i:first-child, .lane button:first-child { border-left: 0; }
+      .lane button { position: relative; height: clamp(96px, 15vh, 148px); border-left: 1px solid #d5d5d2;
+        background: repeating-linear-gradient(to right, transparent 0 calc(25% - 1px), #f3f3f1 calc(25% - 1px) 25%); }
+      .lane button::before { content: ""; position: absolute; inset: 9px 3px; border: 1px dashed #b9b9b5; border-radius: 4px; opacity: 0; }
+      .lane button::after { content: ""; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 14px; height: 14px;
+        background: linear-gradient(currentColor, currentColor) center / 12px 1px no-repeat, linear-gradient(currentColor, currentColor) center / 1px 12px no-repeat; opacity: 0; }
+      .lane .hint::before, .lane .hint::after, .lane button:focus-visible::before, .lane button:focus-visible::after { opacity: 1; }
+      @media (hover: hover) {
+        .lane button:hover::before, .lane button:hover::after { opacity: 1; }
+        .lane:has(button:hover) .hint:not(:hover)::before, .lane:has(button:hover) .hint:not(:hover)::after { opacity: 0; }
+      }
+      .lane button.region::before { opacity: 1; border: 1px solid #373735; border-top: 6px solid #373735; background: #dededb; }
+      .lane button.region::after { content: none; }
+      .lane button.region:focus-visible::before { background: #d2d2ce; }
+      dialog { width: min(1000px, calc(100% - 28px)); max-width: none; padding: 0; color: var(--ink); box-shadow: 0 14px 56px #0002; }
+      dialog::backdrop { background: rgb(28 28 27 / 20%); }
+      .editor-bar { display: flex; justify-content: flex-end; align-items: center; min-height: 44px; background: white; border-bottom: 1px solid var(--line); }
+      .close { width: 46px; height: 44px; position: relative; }
+      .close::before, .close::after { content: ""; position: absolute; top: 50%; left: 50%; width: 14px; height: 1px; background: currentColor; transform: translate(-50%, -50%) rotate(45deg); }
+      .close::after { transform: translate(-50%, -50%) rotate(-45deg); }
+      .editor-panes { display: grid; grid-template-columns: 2fr 1fr; height: clamp(180px, 45vh, 410px); }
+      .image-pane { background: radial-gradient(circle, #dededb 0.9px, transparent 1px) 8px 8px / 16px 16px, white; }
+      .direction-pane { background: #f3f3f1; border-left: 1px solid var(--line); }
+    </style>
   </head>
   <body>
-    <main id="beat-entry"></main>
+    <main id="beat-entry">
+      <section class="timeline" aria-label="タイムライン">
+        <div class="ruler" aria-hidden="true"></div>
+        <div class="lane" role="group" aria-label="リージョン"></div>
+      </section>
+      <dialog aria-label="リズム生成">
+        <div class="editor-bar"><button class="close" type="button" aria-label="タイムラインに戻る"></button></div>
+        <div class="editor-panes">
+          <section class="image-pane" aria-label="リズムのイメージ"></section>
+          <section class="direction-pane" aria-label="方向性"></section>
+        </div>
+      </dialog>
+    </main>
+    <script>
+      const ruler = document.querySelector('.ruler');
+      const lane = document.querySelector('.lane');
+      const editor = document.querySelector('dialog');
+      const closeButton = editor.querySelector('.close');
+      const regions = new Set();
+      let activeSlot;
+
+      function renderSlot(button, slot) {
+        const occupied = regions.has(slot);
+        button.classList.toggle('region', occupied);
+        button.classList.toggle('hint', slot === 0 && !occupied);
+        button.setAttribute('aria-label', (slot + 1) + '小節目に' + (occupied ? 'あるリージョンを開く' : '空のリージョンを作る'));
+        if (occupied) button.setAttribute('aria-haspopup', 'dialog');
+      }
+
+      for (let slot = 0; slot < 8; slot++) {
+        ruler.append(document.createElement('i'));
+        const button = document.createElement('button');
+        button.type = 'button';
+        renderSlot(button, slot);
+        button.addEventListener('click', () => {
+          if (regions.has(slot)) {
+            activeSlot = button;
+            editor.showModal();
+          } else {
+            regions.add(slot);
+            renderSlot(button, slot);
+          }
+        });
+        lane.append(button);
+      }
+      closeButton.addEventListener('click', () => editor.close());
+      editor.addEventListener('close', () => activeSlot?.focus());
+    </script>
   </body>
 </html>
