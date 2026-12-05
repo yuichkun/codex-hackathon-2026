@@ -1,6 +1,6 @@
 // Page side of the Mac app's host: turns the preload bridge into a HostApi (api.ts).
-// It only passes things along. What each channel does on the Node side is in the file of that
-// area (engine-process.ts, storage.ts, skills-build.ts, ai-bridge.ts), and the shapes are api.ts.
+// The renderer also keeps audio it imported so the Web Audio engine can play those bytes.
+// The Node side implements each channel; api.ts defines its shape.
 //
 // Conventions of the channels, for the Node side to follow:
 //   CHANNELS.storage / skills / ai   ipcMain.handle(channel, (event, method, ...args) => result)
@@ -8,6 +8,8 @@
 //   CHANNELS.aiToolResult            ipcMain.on(channel, (event, { callId, result }) => …)
 //   host → page                      window.webContents.send(channel, payload)
 import type { ToolCall, ToolResult } from '../ai/tools.ts';
+import type { AudioRef } from '../core/schema.ts';
+import { registerStorageAudioPath } from '../engine/fake/imported-audio.ts';
 import type { EngineCommand, EngineConnection, EngineEvent } from '../engine/protocol.ts';
 import {
   CHANNELS,
@@ -52,13 +54,28 @@ function engine(bridge: HostBridge): EngineConnection {
 function storage(bridge: HostBridge): HostStorage {
   const call = (method: keyof HostStorage, ...args: unknown[]) =>
     bridge.invoke(CHANNELS.storage, method, ...args);
+  const imports = new Map<string, Map<string, Blob>>();
   return {
     listProjects: () => call('listProjects') as ReturnType<HostStorage['listProjects']>,
     loadProject: (name) => call('loadProject', name) as ReturnType<HostStorage['loadProject']>,
     saveProject: (name, project) => call('saveProject', name, project) as Promise<void>,
-    importAudio: (project, file) =>
-      call('importAudio', project, file) as ReturnType<HostStorage['importAudio']>,
-    pathOf: (project, file) => call('pathOf', project, file) as Promise<string>,
+    async importAudio(project, file) {
+      const snapshot = new Blob([file.bytes.slice()]);
+      const ref = (await call('importAudio', project, file)) as AudioRef;
+      let files = imports.get(project);
+      if (!files) {
+        files = new Map();
+        imports.set(project, files);
+      }
+      // The host chooses the final file name when several takes share a name.
+      files.set(ref.file, snapshot);
+      return ref;
+    },
+    async pathOf(project, file) {
+      const path = (await call('pathOf', project, file)) as string;
+      registerStorageAudioPath(path, imports.get(project)?.get(file));
+      return path;
+    },
   };
 }
 

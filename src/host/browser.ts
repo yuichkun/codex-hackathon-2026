@@ -3,6 +3,7 @@
 // memory, and the repository's own example skills loaded as modules.
 import type { Project } from '../core/schema.ts';
 import type { BuiltSkill, HostApi } from './api.ts';
+import { createBrowserAudio } from './browser-audio.ts';
 
 const exampleSkills = import.meta.glob('/library/skills/*/skill.ts');
 
@@ -24,8 +25,7 @@ export function createBrowserHost(): HostApi {
       saveProject: async (name, project) => {
         projects.set(name, { project, modifiedAt: Date.now() });
       },
-      importAudio: async (_project, file) => ({ file: `audio/${file.name}`, durationSec: 0 }),
-      pathOf: async (_project, file) => file,
+      ...createBrowserAudio(),
     },
     skills: {
       list: async () => skills,

@@ -2,6 +2,7 @@
 // Live windows and offline renders differ only in their time range and clock.
 import type { EngineCommand, EngineEvent, Plan, PlanTrack } from '../protocol.ts';
 import { AudioGraph, type Voice } from './audio.ts';
+import { readSampleBytes } from './imported-audio.ts';
 import { secondsPerTick } from './timing.ts';
 
 export class Samples {
@@ -27,11 +28,9 @@ export class Samples {
     const pending = this.pending.get(file);
     if (pending) return pending;
 
-    const request = fetch(file)
-      .then(async (response) => {
-        if (!response.ok)
-          throw new Error(`Could not load audio (HTTP ${response.status}): ${file}`);
-        const decoded = await this.context.decodeAudioData(await response.arrayBuffer());
+    const request = readSampleBytes(file)
+      .then(async (bytes) => {
+        const decoded = await this.context.decodeAudioData(bytes);
         this.buffers.set(file, decoded);
         return decoded;
       })

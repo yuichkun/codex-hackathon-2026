@@ -104,16 +104,16 @@ describe('sample cache', () => {
     vi.stubGlobal('fetch', fetchAudio);
     const cache = new Samples({ sampleRate: 48000, decodeAudioData });
 
-    const failed = cache.load('/sample.wav');
-    expect(cache.load('/sample.wav')).toBe(failed);
+    const failed = cache.load('https://example.test/sample.wav');
+    expect(cache.load('https://example.test/sample.wav')).toBe(failed);
     await expect(failed).rejects.toThrow('HTTP 404');
-    expect(cache.get('/sample.wav')).toBeUndefined();
+    expect(cache.get('https://example.test/sample.wav')).toBeUndefined();
 
-    const successful = cache.load('/sample.wav');
-    expect(cache.load('/sample.wav')).toBe(successful);
+    const successful = cache.load('https://example.test/sample.wav');
+    expect(cache.load('https://example.test/sample.wav')).toBe(successful);
     expect(await successful).toBe(buffer);
-    expect(cache.get('/sample.wav')).toBe(buffer);
-    expect(await cache.load('/sample.wav')).toBe(buffer);
+    expect(cache.get('https://example.test/sample.wav')).toBe(buffer);
+    expect(await cache.load('https://example.test/sample.wav')).toBe(buffer);
     expect(fetchAudio).toHaveBeenCalledTimes(2);
     expect(decodeAudioData).toHaveBeenCalledTimes(1);
   });
