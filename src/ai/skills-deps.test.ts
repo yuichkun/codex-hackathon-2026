@@ -79,6 +79,37 @@ it('previews with the current score and control defaults without editing the pie
   expect(store.history).toHaveLength(0);
 });
 
+it('reports the placement error for a note past the region end and accepts the corrected note', async () => {
+  const { skills, list, store } = setup();
+  const trial = { ...input, lengthTicks: 4 * PPQ };
+  let length = 2 * PPQ;
+  list.mockResolvedValue([
+    {
+      ...build,
+      load: async () => ({
+        ...rule,
+        generate: () => ({ notes: [{ pitch: 60, start: 3 * PPQ, length }] }),
+      }),
+    },
+  ]);
+  const before = structuredClone(store.project);
+
+  expect(await skills.trySkill(trial)).toEqual({
+    ok: false,
+    text: 'Move or shorten the written note so that it ends within the region.',
+  });
+  expect(store.project).toEqual(before);
+  expect(store.history).toHaveLength(0);
+
+  length = PPQ;
+  expect(await skills.trySkill(trial)).toEqual({
+    ok: true,
+    text: expect.stringContaining('C4 at 3 length 1'),
+  });
+  expect(store.project).toEqual(before);
+  expect(store.history).toHaveLength(0);
+});
+
 it('awaits the pending host build after a rewrite and previews the new output', async () => {
   const { skills, list } = setup();
   expect((await skills.trySkill(input)).text).toMatch(/2 notes/i);
