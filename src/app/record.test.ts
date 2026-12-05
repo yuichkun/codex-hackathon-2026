@@ -32,7 +32,7 @@ describe('MIDI recording', () => {
     region.start = PPQ;
     region.controllers = [{ at: 30, controller: 64, value: 0 }];
 
-    const take = createRecording('t1', PPQ, project.loop);
+    const take = createRecording('t1', PPQ, () => project.loop);
     take.midi(midi('t1', PPQ + 221, { type: 'noteOn', pitch: 78, velocity: 111 }));
     take.midi(midi('t1', PPQ + 271, { type: 'controller', controller: 64, value: 107 }));
     take.midi(midi('t1', PPQ + 489, { type: 'noteOff', pitch: 78 }));
@@ -70,7 +70,7 @@ describe('MIDI recording', () => {
     region.start = PPQ;
     region.controllers = [{ at: 42, controller: 64, value: 86 }];
     const before = compilePlan(project, { version: 1 }).tracks[0]!;
-    const take = createRecording('t1', 0, project.loop);
+    const take = createRecording('t1', 0, () => project.loop);
     take.midi(midi('t1', 250, { type: 'noteOn', pitch: 81, velocity: 89 }));
     take.midi(midi('t1', 1050, { type: 'noteOff', pitch: 81 }));
     const store = commitTake(project, take.finish(project, 1200));
@@ -82,7 +82,7 @@ describe('MIDI recording', () => {
   });
 
   it('creates a manual region beside a skill and closes a held note at stop', () => {
-    const take = createRecording('t2', PPQ, demoProject.loop, PPQ / 3);
+    const take = createRecording('t2', PPQ, () => demoProject.loop, PPQ / 3);
     take.midi(midi('t2', PPQ + 311, { type: 'noteOn', pitch: 47, velocity: 42 }));
     take.midi(midi('t2', PPQ + 333, { type: 'controller', controller: 64, value: 127 }));
     const store = commitTake(demoProject, take.finish(demoProject, PPQ + 344));
@@ -100,7 +100,7 @@ describe('MIDI recording', () => {
   });
 
   it('keeps a note when its release arrives after a newer transport timestamp', () => {
-    const take = createRecording('t2', 0, demoProject.loop);
+    const take = createRecording('t2', 0, () => demoProject.loop);
     take.midi(midi('t2', 101.6, { type: 'noteOn', pitch: 74, velocity: 82 }));
     take.position(200.3);
     take.midi(midi('t2', 190.4, { type: 'noteOff', pitch: 74 }));
@@ -112,7 +112,7 @@ describe('MIDI recording', () => {
   it('drops finished notes, held keys and pedal events when the loop wraps', () => {
     const loop = { enabled: true, start: PPQ, length: PPQ };
     const project = { ...demoProject, loop };
-    const take = createRecording('t2', PPQ, loop);
+    const take = createRecording('t2', PPQ, () => loop);
     take.midi(midi('t2', 1000, { type: 'noteOn', pitch: 60, velocity: 85 }));
     take.midi(midi('t2', 1100, { type: 'noteOff', pitch: 60 }));
     take.midi(midi('t2', 1150, { type: 'controller', controller: 64, value: 127 }));
@@ -130,7 +130,7 @@ describe('MIDI recording', () => {
 
   it('makes no edit for a silent final lap, stopped input or another track', () => {
     const loop = { enabled: true, start: 0, length: PPQ };
-    const take = createRecording('t1', 0, loop);
+    const take = createRecording('t1', 0, () => loop);
     take.midi(midi('t1', 150, { type: 'noteOn', pitch: 60, velocity: 96 }));
     take.position(940);
     take.position(4);

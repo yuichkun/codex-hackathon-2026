@@ -9,6 +9,7 @@ import {
   PPQ,
   type ControlValue,
   type CurvePoint,
+  type Loop,
   type Session,
 } from '../core/schema.ts';
 import { createStore } from '../core/store.ts';
@@ -117,7 +118,8 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
   let errorTimer: ReturnType<typeof setTimeout> | undefined;
   let frame: number | undefined;
   let version = 0;
-  let planSent = false;
+  // MIDI and position events follow the last plan sent, including during a live loop edit.
+  let playbackLoop: Loop | undefined;
   let disposed = false;
   let projectFolder: string | undefined;
   const pending: EngineCommand[] = [];
@@ -154,7 +156,7 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
       if (disposed || target !== engine || plan.version !== version || snapshot !== store.project)
         return;
       target.send({ cmd: 'setPlan', plan });
-      planSent = true;
+      playbackLoop = plan.loop;
       for (const command of pending.splice(0)) target.send(command);
     } catch (reason) {
       showError(reason);
@@ -170,7 +172,7 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
   }
 
   function send(command: EngineCommand) {
-    if (planSent) engine.send(command);
+    if (playbackLoop) engine.send(command);
     else pending.push(command);
   }
 
@@ -325,7 +327,12 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
       showError('Select a MIDI recording track first.');
       return;
     }
-    take = createRecording(track, playhead, store.project.loop, recordGrid.value);
+    take = createRecording(
+      track,
+      playhead,
+      () => playbackLoop ?? store.project.loop,
+      recordGrid.value,
+    );
     store.setSession({ recording: true, armedTrack: track });
     send({ cmd: 'record', on: true });
     send({ cmd: 'play' });
