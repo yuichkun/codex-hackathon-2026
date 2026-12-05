@@ -253,6 +253,56 @@ describe('createStore', () => {
     expect(region()).toEqual(inSix);
   });
 
+  it.each(['before', 'after'] as const)(
+    'keeps delayed pitch output on its value step when it arrives %s undoing the meter',
+    (arrival) => {
+      const store = createStore(demoProject);
+      const region = () => store.project.tracks[1]?.regions[0];
+      const events: StoreChange[] = [];
+      store.subscribe((event) => events.push(event));
+      const write = (pitch: number, start: number) =>
+        store.commit({
+          author: { kind: 'skill', region: 'r2' },
+          derived: true,
+          ops: [{ op: 'replaceNotes', region: 'r2', notes: [{ pitch, start, length: 120 }] }],
+        });
+      expect(write(48, 960).ok).toBe(true);
+      const initial = region();
+      expect(
+        store.commit({
+          author: { kind: 'human' },
+          ops: [{ op: 'setSkill', region: 'r2', values: { pitch: 67 } }],
+        }).ok,
+      ).toBe(true);
+      expect(
+        store.commit({
+          author: { kind: 'human' },
+          ops: [{ op: 'setProject', meter: { numerator: 6, denominator: 8 } }],
+        }).ok,
+      ).toBe(true);
+      const [valueStep, meterStep] = store.history;
+      if (arrival === 'after') expect(store.undo()).toBe(true);
+      expect(write(67, 960).ok).toBe(true);
+      const pitched = region();
+      expect(events.at(-1)).toMatchObject({ step: valueStep });
+      if (arrival === 'before') expect(store.undo()).toBe(true);
+      expect(region()).toEqual(pitched);
+      expect(store.undo()).toBe(true);
+      expect(region()).toEqual(initial);
+      expect(store.redo()).toBe(true);
+      expect(region()).toEqual(pitched);
+      expect(store.redo()).toBe(true);
+      expect(region()).toEqual(pitched);
+      expect(write(67, 480).ok).toBe(true);
+      const metered = region();
+      expect(events.at(-1)).toMatchObject({ step: meterStep });
+      expect(store.undo()).toBe(true);
+      expect(region()).toEqual(pitched);
+      expect(store.redo()).toBe(true);
+      expect(region()).toEqual(metered);
+    },
+  );
+
   it('keeps initial generated content in the baseline when there is no preceding edit', () => {
     const store = createStore(demoProject);
     expect(store.commit(generate).ok).toBe(true);

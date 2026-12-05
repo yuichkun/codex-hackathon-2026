@@ -17,6 +17,27 @@ function noteRegion(project: Project, id: string): NoteRegion | undefined {
   }
 }
 
+// A direct skill edit can still be waiting for its first output when the meter changes.
+// Remember the inputs of each written notes/controllers pair, including across undo and redo.
+type MatchesInputs = (project: Project, region: NoteRegion | undefined) => boolean;
+type GeneratedInputs = WeakMap<
+  NoteRegion['notes'],
+  WeakMap<NoteRegion['controllers'], MatchesInputs>
+>;
+
+function matchSkillInputs(project: Project, { source, length }: NoteRegion): MatchesInputs {
+  const material =
+    source.kind === 'skill' ? source.material.map((id) => noteRegion(project, id)) : [];
+  return (snapshot, region) =>
+    region?.source === source &&
+    region.length === length &&
+    material.every((input) => {
+      if (!input) return true;
+      const other = noteRegion(snapshot, input.id);
+      return other?.notes === input.notes && other.controllers === input.controllers;
+    });
+}
+
 // apply shares unchanged source and content arrays between snapshots. Copy the output
 // once, with its allocated IDs, across unrelated edits on both sides of the undo cursor.
 function updateSkillHistory(
@@ -24,36 +45,37 @@ function updateSkillHistory(
   position: number,
   regionId: string,
   result: Project,
+  loaded: Project,
+  generatedInputs: GeneratedInputs,
 ): number {
   const current = snapshots[position]!;
   const previous = noteRegion(current, regionId);
   const output = noteRegion(result, regionId);
   if (!previous || previous.source.kind !== 'skill' || !output) return position;
-  const material = previous.source.material.map((id) => noteRegion(current, id));
+  const matchesInputs = matchSkillInputs(current, previous);
+  const previousInputs = generatedInputs.get(previous.notes)?.get(previous.controllers);
+  const inputsAlreadyRendered = previousInputs
+    ? previousInputs(current, previous)
+    : matchesInputs(loaded, noteRegion(loaded, regionId));
 
   const update = (index: number): boolean => {
     const snapshot = snapshots[index];
     if (!snapshot) return false;
-    // A skill reads the meter to generate beat- and bar-relative notes.
+    // The first output belongs to the pending input edit. Subsequent output can belong to the meter.
     if (
-      snapshot.meter.numerator !== current.meter.numerator ||
-      snapshot.meter.denominator !== current.meter.denominator
+      inputsAlreadyRendered &&
+      (snapshot.meter.numerator !== current.meter.numerator ||
+        snapshot.meter.denominator !== current.meter.denominator)
     )
       return false;
     const region = noteRegion(snapshot, regionId);
     if (
       !region ||
-      region.source !== previous.source ||
-      region.length !== previous.length ||
+      !matchesInputs(snapshot, region) ||
       region.notes !== previous.notes ||
       region.controllers !== previous.controllers
     )
       return false;
-    for (const input of material) {
-      if (!input) continue;
-      const other = noteRegion(snapshot, input.id);
-      if (other?.notes !== input.notes || other.controllers !== input.controllers) return false;
-    }
     const replacement = { ...region, notes: output.notes, controllers: output.controllers };
     snapshots[index] = {
       ...snapshot,
@@ -74,6 +96,10 @@ function updateSkillHistory(
   for (let next = position + 1; next < snapshots.length; next++) {
     if (!update(next)) break;
   }
+  const byControllers =
+    generatedInputs.get(output.notes) ?? new WeakMap<NoteRegion['controllers'], MatchesInputs>();
+  byControllers.set(output.controllers, matchesInputs);
+  generatedInputs.set(output.notes, byControllers);
   return first;
 }
 
@@ -93,6 +119,8 @@ function copyJson<T extends Project | Selection>(value: T): T {
 
 export function createStore(initial?: Project): Store {
   let project = initial === undefined ? emptyProject() : copyJson(initial);
+  let loaded = project;
+  const generatedInputs: GeneratedInputs = new WeakMap();
   let session = emptySession();
   // snapshots[i] is the project after the first i user-visible steps.
   const snapshots = [project];
@@ -161,7 +189,14 @@ export function createStore(initial?: Project): Store {
             op.region === author.region,
         )
       ) {
-        owner = updateSkillHistory(snapshots, position, author.region, result.project);
+        owner = updateSkillHistory(
+          snapshots,
+          position,
+          author.region,
+          result.project,
+          loaded,
+          generatedInputs,
+        );
       } else {
         steps.length = position;
         snapshots.length = position + 1;
@@ -199,6 +234,7 @@ export function createStore(initial?: Project): Store {
     },
     load(replacement) {
       project = copyJson(replacement);
+      loaded = project;
       steps.length = 0;
       snapshots.length = 1;
       snapshots[0] = project;
