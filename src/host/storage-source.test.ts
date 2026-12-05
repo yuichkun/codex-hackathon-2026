@@ -102,6 +102,23 @@ describe('host-issued render sources', () => {
     }
   });
 
+  it('keeps late cleanup inside the original directory when a replacement has the same filename', async () => {
+    const grant = await sources.reserve(owner, project, seconds);
+    await sources.discard(owner, project, grant.source, true);
+    try {
+      const moved = audio + '-original';
+      await rename(audio, moved);
+      await mkdir(audio);
+      await writeFile(grant.file, dummyRender());
+      await writeFile(join(moved, grant.source.slice('audio/'.length)), dummyRender());
+      await sources.discard(owner, project, grant.source);
+      expect(await readdir(moved)).toEqual([]);
+      expect(await readFile(grant.file)).toEqual(dummyRender());
+    } finally {
+      await sources.discard(owner, project, grant.source);
+    }
+  });
+
   it('serializes parking against immediate native settlement and caps retained workers', async () => {
     const pending = [];
     try {

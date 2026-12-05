@@ -443,6 +443,12 @@ export function createRenderSources(library: string, repo: string) {
     }
   }
 
+  // An unsuccessful generation request cannot acknowledge a queued native writer.
+  async function discardActive(owner: object, project: string, source: string) {
+    const grant = take(owner, project, source);
+    if (grant) await finish(grant);
+  }
+
   async function discard(owner: object, project: string, source: string, pendingNative = false) {
     const prior = retired.get(source);
     if (prior) {
@@ -459,9 +465,9 @@ export function createRenderSources(library: string, repo: string) {
       });
       return prior.closing;
     }
+    if (!pendingNative) return discardActive(owner, project, source);
     const grant = take(owner, project, source);
     if (!grant) return;
-    if (!pendingNative) return finish(grant);
     const parking = grant.worker.park();
     retired.set(source, { owner, grant, parking });
     try {
@@ -535,6 +541,7 @@ export function createRenderSources(library: string, repo: string) {
       }
     },
     discard,
+    discardActive,
     async consume(
       owner: object,
       project: string,

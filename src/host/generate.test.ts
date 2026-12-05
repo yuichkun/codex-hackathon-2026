@@ -406,7 +406,7 @@ describe('generation IPC', () => {
     expect(await readdir(join(library, 'projects', 'Song', 'audio'))).toEqual([]);
   });
 
-  it('cleans up a late native write after the Electron client discards a pending render', async () => {
+  it('keeps watching for late native writes after a rejected retry of a discarded source', async () => {
     const provider = vi.fn<GenerateProvider>();
     const { invoke } = host(provider);
     const page = createElectronHost({
@@ -421,9 +421,15 @@ describe('generation IPC', () => {
     const { source, file } = await restyle.prepareSource('Song', 1 / 8000);
     await expect(invoke('discardSource', 'Song', source, 'true')).rejects.toThrow('Invalid');
     await restyle.discardSource('Song', source, true);
-    await writeFile(file, silentWave());
-    await restyle.discardSource('Song', source, false);
-    await expect(readFile(file)).rejects.toMatchObject({ code: 'ENOENT' });
+    try {
+      await expect(restyle.generate({ ...request, source })).rejects.toThrow(/not issued/);
+      await writeFile(file, silentWave());
+      await vi.waitFor(async () => {
+        await expect(readFile(file)).rejects.toMatchObject({ code: 'ENOENT' });
+      });
+    } finally {
+      await restyle.discardSource('Song', source, false);
+    }
     expect(provider).not.toHaveBeenCalled();
   });
 

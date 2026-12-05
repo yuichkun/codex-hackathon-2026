@@ -343,7 +343,7 @@ export function register(
         return { audio, service: result.service };
       } finally {
         busy = false;
-        await sources.discard(frame, project, request.source);
+        await sources.discardActive(frame, project, request.source);
       }
     },
   );
