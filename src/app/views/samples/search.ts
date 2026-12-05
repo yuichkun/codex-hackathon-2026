@@ -20,7 +20,9 @@ function normalize(term: string): string {
 function within(value: number | undefined, min?: number, max?: number): boolean {
   if (min === undefined && max === undefined) return true;
   return (
-    value !== undefined && (min === undefined || value >= min) && (max === undefined || value <= max)
+    value !== undefined &&
+    (min === undefined || value >= min) &&
+    (max === undefined || value <= max)
   );
 }
 

@@ -29,7 +29,10 @@ interface Reply {
 class SampleReader {
   private child: ChildProcess;
   private sequence = 0;
-  private pending = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
+  private pending = new Map<
+    number,
+    { resolve(value: unknown): void; reject(error: Error): void }
+  >();
   readonly rootId: string;
   closed = false;
 

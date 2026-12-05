@@ -43,7 +43,9 @@ describe('searchSamples', () => {
     expect(searchSamples(samples, { minSeconds: 0.125, maxSeconds: 1.25 })).toEqual([chord, hit]);
   });
   it('combines case-insensitive key, kind and all requested tags', () => {
-    expect(searchSamples(samples, { key: 'dm', kind: 'LOOP', tags: ['dry', 'BRUSH'] })).toEqual([loop]);
+    expect(searchSamples(samples, { key: 'dm', kind: 'LOOP', tags: ['dry', 'BRUSH'] })).toEqual([
+      loop,
+    ]);
     expect(searchSamples(samples, { key: 'D' })).toEqual([chord]);
     expect(searchSamples(samples, { tags: ['Dry', 'Soft'] })).toEqual([]);
   });
