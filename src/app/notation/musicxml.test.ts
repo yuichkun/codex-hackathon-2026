@@ -1,5 +1,7 @@
 // Exercise the written score independently of how the same notes are performed.
-import { describe, expect, it } from 'vite-plus/test';
+import { afterAll, beforeAll, describe, expect, it } from 'vite-plus/test';
+import { VerovioToolkit } from 'verovio/esm';
+import createVerovioModule from 'verovio/wasm';
 import { emptyProject, type Note, type NoteRegion, PPQ } from '../../core/schema.ts';
 import { toMusicXml } from './musicxml.ts';
 
@@ -156,5 +158,81 @@ describe('toMusicXml', () => {
       'sharp',
       'natural',
     ]);
+  });
+});
+
+describe('Verovio engraving', () => {
+  let renderer: VerovioToolkit;
+
+  beforeAll(async () => {
+    renderer = new VerovioToolkit(await createVerovioModule());
+    renderer.setOptions({ inputFrom: 'xml', breaks: 'none' });
+  });
+
+  afterAll(() => renderer.destroy());
+
+  it('keeps attacks on the triplet grid after a 32nd-triplet rest', () => {
+    const xml = toMusicXml(project, [
+      region([
+        note('n1', 0, 240),
+        note('n2', 320, 320),
+        note('n3', 640, 320),
+        note('n4', 960, 960),
+      ]),
+    ]);
+    expect(renderer.loadData(xml)).toBeTruthy();
+    const attacks = renderer
+      .renderToTimemap({ useFractions: true })
+      .filter((entry) => entry.on?.length)
+      .map((entry) => [entry.on, entry.qfrac]);
+    expect(attacks).toEqual([
+      [['n1'], [0, 1]],
+      [['n2'], [1, 3]],
+      [['n3'], [2, 3]],
+      [['n4'], [1, 1]],
+    ]);
+    const rest = notesIn(xml).find(
+      (n) => n.includes('<rest') && duration(n) === divisions(xml) / 12,
+    );
+    expect(rest).toContain('<type>32nd</type>');
+    expect(rest).toContain('<actual-notes>3</actual-notes>');
+    expect(rest).toContain('<normal-notes>2</normal-notes>');
+  });
+
+  it('keeps a complete on-beat triplet together after a partial group', () => {
+    const notes = [
+      note('n1', 0, 160),
+      note('n2', 160, 480),
+      note('n3', 640, 320),
+      note('n4', 960, 320),
+      note('n5', 1280, 320),
+      note('n6', 1600, 320),
+    ];
+    expect(renderer.loadData(toMusicXml(project, [region(notes)]))).toBeTruthy();
+    const tuplets = renderer.getMEI().match(/<tuplet\b[\s\S]*?<\/tuplet>/g) ?? [];
+    expect(
+      tuplets.map((group) => [...group.matchAll(/xml:id="(n[1-6])"/g)].map((match) => match[1])),
+    ).toEqual([['n1'], ['n3'], ['n4', 'n5', 'n6']]);
+  });
+
+  it.each([
+    { group: 'mixed eighth and sixteenth triplets', lengths: [320, 160, 160, 320], groups: 1 },
+    { group: 'eighth quintuplets across a beat', lengths: [384, 384, 384, 384, 384], groups: 1 },
+    {
+      group: 'two consecutive sixteenth triplets',
+      lengths: [160, 160, 160, 160, 160, 160],
+      groups: 2,
+    },
+  ])('engraves $group using $groups tuplet groups', ({ lengths, groups }) => {
+    let start = 0;
+    const notes = lengths.map((length, index) => {
+      const attack = note(`n${index + 1}`, start, length);
+      start += length;
+      return attack;
+    });
+    expect(renderer.loadData(toMusicXml(project, [region(notes)]))).toBeTruthy();
+    const svg = renderer.renderToSVG(1);
+    expect(svg.match(/class="tuplet"/g) ?? []).toHaveLength(groups);
+    for (const n of notes) expect(svg).toContain(`id="${n.id}"`);
   });
 });

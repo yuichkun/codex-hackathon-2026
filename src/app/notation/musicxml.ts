@@ -20,6 +20,8 @@ interface Slice {
   at: number;
   rhythm: Rhythm;
   sounding: WrittenNote[];
+  tupletStart?: boolean;
+  tupletStop?: boolean;
 }
 
 function escapeXml(text: string): string {
@@ -44,7 +46,7 @@ for (const [index, type] of [
 ].entries()) {
   const ticks = (2 * PPQ) / 2 ** index;
   rhythms.push({ ticks, type }, { ticks: ticks * 1.5, type, dot: true });
-  if (type === 'eighth' || type === '16th') {
+  if (type === 'eighth' || type === '16th' || type === '32nd') {
     rhythms.push(
       { ticks: (ticks * 2) / 3, type, tuplet: 3 },
       { ticks: (ticks * 4) / 5, type, tuplet: 5 },
@@ -58,7 +60,7 @@ function spellDuration(ticks: number): Rhythm {
   if (exact) return exact;
   // Split composite durations on their grid. Keep off-grid values exact in divisions, letting
   // the reader infer a glyph when there is no conventional note value for a tick interval.
-  const grid = ticks % (PPQ / 6) === 0 ? 3 : ticks % (PPQ / 5) === 0 ? 5 : undefined;
+  const grid = ticks % (PPQ / 12) === 0 ? 3 : ticks % (PPQ / 10) === 0 ? 5 : undefined;
   if (grid || ticks % (PPQ / 64) === 0) {
     const first = rhythms.find(
       (rhythm) => rhythm.ticks < ticks && rhythm.tuplet === grid && Number.isInteger(rhythm.ticks),
@@ -122,17 +124,57 @@ function pitchParts(note: Note) {
   return { step: step!.toUpperCase(), alter, octave: Number(octave) };
 }
 
-function tupletGroup(slice?: Slice): string | undefined {
-  if (!slice?.rhythm.tuplet) return undefined;
-  const { ticks, tuplet } = slice.rhythm;
-  return `${tuplet}:${ticks}:${Math.floor(slice.at / (ticks * tuplet))}`;
+// A bracket encloses a rhythmic group, which can contain rests and shorter subdivisions.
+// Choose the largest complete group starting here (e.g. 320+160+160+320), retaining the
+// shorter group for three consecutive sixteenths. A meter boundary can split a sounding
+// member into tied pieces without changing the bracket around it.
+function tupletEnd(measure: Slice[], start: number, anchors?: Set<number>) {
+  const first = measure[start]!;
+  const ratio = first.rhythm.tuplet!;
+  const maxSpan = rhythms.find((rhythm) => rhythm.tuplet === ratio)!.ticks * ratio;
+  let largest = 0;
+  let complete = start;
+  let partial = start + 1;
+  for (let i = start; i < measure.length; i++) {
+    const slice = measure[i]!;
+    if (slice.rhythm.tuplet !== ratio || (i > start && anchors?.has(i))) break;
+    const span = slice.at + slice.rhythm.ticks - first.at;
+    if (span > maxSpan) break;
+    largest = Math.max(largest, slice.rhythm.ticks);
+    if (span <= largest * ratio) partial = i + 1;
+    if (span === largest * ratio) complete = i + 1;
+  }
+  return { complete, partial };
 }
 
-function renderSlice(
-  slice: Slice,
-  neighbors: { previous?: Slice; next?: Slice },
-  accidentals: Map<string, number>,
-): string {
+function markTuplets(measure: Slice[], beat: number): void {
+  // Reserve complete groups on beats before bracketing partial groups in their lead-in.
+  // Skip over the full reserved span: a quintuplet may legitimately cover two beats.
+  const anchors = new Set<number>();
+  for (let i = 0; i < measure.length; i++) {
+    const slice = measure[i]!;
+    if (!slice.rhythm.tuplet || slice.at % beat !== 0) continue;
+    const { complete } = tupletEnd(measure, i);
+    if (complete > i) {
+      anchors.add(i);
+      i = complete - 1;
+    }
+  }
+  for (let start = 0; start < measure.length;) {
+    const first = measure[start]!;
+    if (!first.rhythm.tuplet) {
+      start++;
+      continue;
+    }
+    const { complete, partial } = tupletEnd(measure, start, anchors);
+    const after = complete > start ? complete : partial;
+    first.tupletStart = true;
+    measure[after - 1]!.tupletStop = true;
+    start = after;
+  }
+}
+
+function renderSlice(slice: Slice, accidentals: Map<string, number>): string {
   const { at, rhythm, sounding } = slice;
   const { ticks, type, dot, tuplet } = rhythm;
   const graphic = type ? `<type>${type}</type>${dot ? '<dot/>' : ''}` : '';
@@ -140,9 +182,8 @@ function renderSlice(
   let brackets = '';
   if (tuplet) {
     modification = `<time-modification><actual-notes>${tuplet}</actual-notes><normal-notes>${tuplet === 3 ? 2 : 4}</normal-notes></time-modification>`;
-    const group = tupletGroup(slice);
-    if (tupletGroup(neighbors.previous) !== group) brackets += '<tuplet type="start"/>';
-    if (tupletGroup(neighbors.next) !== group) brackets += '<tuplet type="stop"/>';
+    if (slice.tupletStart) brackets += '<tuplet type="start"/>';
+    if (slice.tupletStop) brackets += '<tuplet type="stop"/>';
   }
   const duration = `<duration>${ticks}</duration>`;
   if (!sounding.length) {
@@ -216,11 +257,8 @@ export function toMusicXml(project: Project, regions: NoteRegion[]): string {
         if (measure.every((slice) => !slice.sounding.length)) {
           content += `<note><rest measure="yes"/><duration>${bar}</duration><voice>1</voice></note>`;
         } else {
-          content += measure
-            .map((slice, i) =>
-              renderSlice(slice, { previous: measure[i - 1], next: measure[i + 1] }, accidentals),
-            )
-            .join('');
+          markTuplets(measure, beat);
+          content += measure.map((slice) => renderSlice(slice, accidentals)).join('');
         }
         measures.push(`<measure number="${start / bar + 1}">${content}</measure>`);
       }
