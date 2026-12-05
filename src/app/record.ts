@@ -20,7 +20,12 @@ interface PlayedNote {
   end?: Ticks;
 }
 
-export function createRecording(track: TrackId, start: Ticks, loop: Loop, grid: Ticks = PPQ / 4) {
+export function createRecording(
+  track: TrackId,
+  start: Ticks,
+  getLoop: () => Loop,
+  grid: Ticks = PPQ / 4,
+) {
   let passStart = Math.round(start);
   let latestTick = passStart;
   const previous = { position: passStart, midi: passStart };
@@ -30,6 +35,7 @@ export function createRecording(track: TrackId, start: Ticks, loop: Loop, grid: 
 
   function advance(ticks: Ticks, source: 'midi' | 'position') {
     const at = Math.round(ticks);
+    const loop = getLoop();
     // MIDI is timestamped on input and delivered separately from transport updates.
     // A slightly older MIDI event after a position report can belong to the same pass.
     if (loop.enabled && (at < previous[source] || latestTick - at > loop.length / 2)) {
