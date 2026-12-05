@@ -1,6 +1,41 @@
 # 自分のMacの準備
 
-状態: 途中。構成（[architecture.md](architecture.md)）が合意されたら、起動の手順を足す。
+## 要るもの
+
+- Node 22.12 以上
+- Vite+（`vp`）。入れ方は https://viteplus.dev/guide/
+
+```bash
+node -v && vp --version
+```
+
+## 動かす
+
+依存を入れる。最初と、pullのあとに。
+
+```bash
+vp install
+```
+
+ページをブラウザで動かす（代役エンジンで鳴る）。
+
+```bash
+vp dev
+```
+
+Macアプリとして動かす。`vp dev` を起こしたまま、別の端末で。
+
+```bash
+vp run app
+```
+
+確かめる。
+
+```bash
+vp test && vp check && vp run typecheck
+```
+
+ビューを単体で触るページは `http://127.0.0.1:5173/demos/<名前>.html`（[demos/README.md](../demos/README.md)）。
 
 ## 音を鳴らす部分（エンジン）
 
@@ -12,27 +47,7 @@
 xcode-select -p && cmake --version && ninja --version
 ```
 
-3つとも表示されればよい。足りないものを入れる。
-
-Xcodeのコマンドラインツール:
-
-```bash
-xcode-select --install
-```
-
-CMake と Ninja（Homebrew）:
-
-```bash
-brew install cmake ninja
-```
-
-## Node
-
-構成の案ではNodeを使う。必要な版は、構成が決まったら書く。
-
-```bash
-node -v
-```
+足りないものは、Xcodeのコマンドラインツール（`xcode-select --install`）と、Homebrewの `brew install cmake ninja` で入れる。
 
 ## VST
 
