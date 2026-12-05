@@ -1,0 +1,52 @@
+<!doctype html>
+<!-- The standalone skill panel demo and its emitted event log. -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Pulse that thickens · Skill panel</title>
+    <style>
+      .skill-demo {
+        background: var(--panel);
+      }
+      .demo {
+        width: min(100% - 2rem, 960px);
+        margin: 0 auto;
+        padding: clamp(1rem, 4vw, 3rem) 0 2rem;
+      }
+      .events,
+      .detached {
+        background: var(--bg);
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        padding: 1rem 1.25rem;
+      }
+      .events {
+        margin-top: 1rem;
+      }
+      .events h2 {
+        font-size: 0.875rem;
+        margin: 0 0 0.5rem;
+      }
+      .events pre {
+        margin: 0;
+        max-height: 13rem;
+        overflow: auto;
+        overflow-wrap: anywhere;
+        white-space: pre-wrap;
+        font: 0.75rem/1.65 var(--mono);
+        user-select: text;
+      }
+      .detached {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1rem;
+      }
+    </style>
+  </head>
+  <body class="skill-demo">
+    <div id="app"></div>
+    <script type="module" src="./skill-panel.ts"></script>
+  </body>
+</html>
