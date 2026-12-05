@@ -15,6 +15,8 @@ export interface HostApi {
   /** The native engine, or null when this host has none: the page then uses the stand-in engine. */
   readonly engine: EngineConnection | null;
   readonly samples: HostSamples | null;
+  /** null when this host cannot generate audio. */
+  readonly generate: HostGenerate | null;
   readonly storage: HostStorage;
   readonly skills: HostSkills;
   /** null when this host has no AI. */
@@ -27,6 +29,27 @@ export interface HostVoice {
   status(): Promise<{ state: 'off' | 'ready'; detail?: string }>;
   /** Mints a fresh, short-lived client secret after the person starts voice input. */
   token(): Promise<string>;
+}
+
+export interface GenerateRequest {
+  /** Project folder name, as in HostStorage. Audio is saved into its audio/ folder. */
+  project: string;
+  /** What to make, in words. */
+  prompt: string;
+  /** Length in seconds. The host clamps it to the service's supported range. */
+  durationSec: number;
+}
+
+export interface GenerateResult {
+  /** The saved file, ready for an addAudioRegion op. */
+  audio: AudioRef;
+  /** The service that generated the file, e.g. "fal-ai/ace-step". */
+  service: string;
+}
+
+export interface HostGenerate {
+  /** Rejects with an Error whose message can be shown in the editor. */
+  generate(request: GenerateRequest): Promise<GenerateResult>;
 }
 
 /** An entry in the approved library. The path is relative to samples/ and only for display. */
@@ -137,6 +160,8 @@ export interface HostBridge {
 export const CHANNELS = {
   /** page → host, invoke(method): 'status' or 'token' for voice input. */
   voice: 'voice',
+  /** page → host, invoke(request): generate audio for the project. */
+  generate: 'generate',
   /** page → host: list() or bytes(id); host → page: the catalogue has changed. */
   samples: 'samples',
   samplesChanged: 'samples:changed',

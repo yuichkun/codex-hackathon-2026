@@ -20,7 +20,9 @@ import { PPQ } from '../core/schema.ts';
 import type { PluginInfo } from '../engine/protocol.ts';
 import { getHost } from '../host/index.ts';
 import { createAppState } from './app-state.ts';
+import { generatedAudioTransaction, generationRange } from './generate.ts';
 import AiPanel from './views/AiPanel.vue';
+import GeneratePanel from './views/GeneratePanel.vue';
 import PianoRollView from './views/PianoRollView.vue';
 import PluginParams from './views/PluginParams.vue';
 import PluginPicker from './views/PluginPicker.vue';
@@ -32,12 +34,48 @@ import TimelineView from './views/TimelineView.vue';
 import TransportBar from './views/TransportBar.vue';
 import VoiceButton from './views/VoiceButton.vue';
 
-const state = createAppState(getHost());
+const host = getHost();
+const state = createAppState(host);
 const { project, session, focusedRegion, history, canUndo, canRedo, engineKind, error } = state;
-const sampleBrowser = useSampleBrowser(getHost().samples, state.sampleActions, () => session.value);
+const sampleBrowser = useSampleBrowser(host.samples, state.sampleActions, () => session.value);
 const { samples, previewing, error: sampleError } = sampleBrowser;
 const { status, items, busy } = state.ai;
 const editor = ref<HTMLElement>();
+const range = computed(() => generationRange(project.value));
+const generating = ref(false);
+const generationError = ref('');
+let editorClosed = false;
+
+async function generateAudio(prompt: string) {
+  if (!host.generate || generating.value || !prompt.trim()) return;
+  generating.value = true;
+  generationError.value = '';
+  const requestedProject = project.value;
+  const folder = state.projectFolder;
+  const target = session.value.selection.tracks[0];
+  const requestedRange = range.value;
+  try {
+    await state.loaded;
+    if (editorClosed) return;
+    if (project.value !== requestedProject || folder !== state.projectFolder)
+      throw new Error('The project changed. Try again.');
+    const result = await host.generate.generate({
+      project: folder,
+      prompt,
+      durationSec: requestedRange.durationSec,
+    });
+    if (editorClosed) return;
+    if (folder !== state.projectFolder) throw new Error('The project changed. Try again.');
+    const placed = state.commit(
+      generatedAudioTransaction(project.value, requestedRange, target, prompt, result.audio),
+    );
+    if (!placed.ok) generationError.value = placed.error.message;
+  } catch (reason) {
+    generationError.value = reason instanceof Error ? reason.message : String(reason);
+  } finally {
+    generating.value = false;
+  }
+}
 
 const voiceHost = getHost().voice;
 const voiceStatus = ref<Awaited<ReturnType<HostVoice['status']>>>({ state: 'off' });
@@ -238,6 +276,7 @@ function onKeyDown(event: KeyboardEvent) {
 
 onMounted(() => window.addEventListener('keydown', onKeyDown));
 onBeforeUnmount(() => {
+  editorClosed = true;
   window.removeEventListener('keydown', onKeyDown);
   state.dispose();
 });
@@ -289,6 +328,13 @@ onBeforeUnmount(() => {
           </select>
         </label>
       </div>
+      <GeneratePanel
+        :range-label="range.label"
+        :available="!!host.generate"
+        :busy="generating"
+        :error="generationError"
+        @generate="generateAudio"
+      />
       <TimelineView
         :project="project"
         :session="session"

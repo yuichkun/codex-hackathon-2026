@@ -19,6 +19,7 @@ export function createBrowserHost(): HostApi {
     voice: null,
     engine: null,
     ai: null,
+    generate: null,
     samples: {
       list: async () => [],
       bytes: async () => {

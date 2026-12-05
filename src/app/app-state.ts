@@ -523,6 +523,9 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
   return {
     ai,
     aiChangedRegions,
+    get projectFolder() {
+      return projectFolder ?? store.project.name;
+    },
     sampleActions,
     store,
     plugins,

@@ -422,15 +422,17 @@ describe('app-state', () => {
   it('opens a saved song and writes later edits back through the host', async () => {
     const host = createBrowserHost();
     const saved = { ...demoProject, name: 'Encore', tempoBpm: 110 };
-    await host.storage.saveProject(saved.name, saved);
+    const folder = 'Live set';
+    await host.storage.saveProject(folder, saved);
     const engine = recordingEngine('fake');
     const app = createAppState(host, () => engine.connection);
     engine.ready();
     await app.loaded;
     expect(app.project.value).toEqual(saved);
+    expect(app.projectFolder).toBe(folder);
     app.commit({ author: { kind: 'human' }, ops: [{ op: 'setProject', tempoBpm: 120 }] });
     await app.save();
-    expect(await host.storage.loadProject(saved.name)).toMatchObject({ tempoBpm: 120 });
+    expect(await host.storage.loadProject(folder)).toMatchObject({ tempoBpm: 120 });
     app.dispose();
   });
 });

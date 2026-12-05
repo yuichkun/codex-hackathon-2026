@@ -1,0 +1,44 @@
+<!doctype html>
+<!-- A standalone loop generation panel and the editable fixture timeline. -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Loop generation demo</title>
+    <style>
+      main {
+        display: grid;
+        gap: 12px;
+        max-width: 1100px;
+        margin: 0 auto;
+        padding: clamp(12px, 3vw, 36px);
+      }
+      .demo-header,
+      .demo-settings {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px 12px;
+      }
+      .demo-header {
+        justify-content: space-between;
+      }
+      h1 {
+        margin: 0;
+        font: 600 20px var(--font);
+      }
+      select {
+        margin-left: 6px;
+        padding: 4px 6px;
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        background: var(--bg);
+        font: inherit;
+      }
+    </style>
+  </head>
+  <body>
+    <main id="generate-demo"></main>
+    <script type="module" src="./generate-panel.ts"></script>
+  </body>
+</html>
