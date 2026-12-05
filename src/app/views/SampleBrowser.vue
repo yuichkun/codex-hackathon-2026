@@ -51,7 +51,7 @@ function drag(event: DragEvent, id: string) {
 <template>
   <section class="sample-browser" aria-label="Sample library" @keydown.space.stop>
     <header>
-      <h2>Sample library</h2>
+      <h2 class="own-heading">Sample library</h2>
       <span role="status">{{ matches.length }} of {{ samples.length }} samples</span>
     </header>
     <div class="filters">
