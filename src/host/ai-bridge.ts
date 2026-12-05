@@ -114,6 +114,8 @@ export function register(context: HostContext, spawnServer: Launch = launch): ()
   }
   function setStatus(next: AiStatus) {
     status = next;
+    // A healthy connection gets a fresh retry even if no turn has been sent yet.
+    if (next.state === 'ready' || next.state === 'signin') mayRestart = true;
     publish(CHANNELS.aiStatus, next);
   }
   function emit(event: AiEvent) {

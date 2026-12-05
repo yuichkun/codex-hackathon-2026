@@ -256,6 +256,35 @@ it('ends the active request once on child exit and accepts a new request after r
   expect(events.filter((event) => event.id === 'first' && event.kind === 'done')).toHaveLength(1);
 });
 
+it('restarts after each ready server exits without an intervening request', async () => {
+  const { launch, ready } = await setup();
+  await ready();
+  for (const expectedLaunches of [2, 3]) {
+    const child = launch.mock.results.at(-1);
+    if (child?.type !== 'return') throw new Error('The fake server did not start.');
+    expect(child.value.kill()).toBe(true);
+    await vi.waitFor(() => expect(launch).toHaveBeenCalledTimes(expectedLaunches), {
+      timeout: 2000,
+    });
+    await ready();
+  }
+});
+
+it('stops retrying when both the initial startup and its retry fail', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    const { ai, launch } = await setup('--different-policy');
+    expect((await ai.status()).state).toBe('error');
+    expect(launch).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect((await ai.status()).state).toBe('error');
+    expect(launch).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it('registers tools on a new thread when the child exits before its first turn was saved', async () => {
   const { ai, ready, launch, history, waitForDone } = await setup('--missing-rollout');
   await ready();
