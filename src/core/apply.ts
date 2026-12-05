@@ -384,10 +384,10 @@ function patchNote(note: Note, patch: NotePatch, length: number): Note {
   return validateNote(changed, length);
 }
 
-function copyControllers(events: ControllerEvent[]): ControllerEvent[] {
+function copyControllers(events: ControllerEvent[], regionLength: number): ControllerEvent[] {
   if (!Array.isArray(events)) reject('invalid', 'Supply MIDI controllers as a list of events.');
   return Array.from(events, ({ at, controller, value }) => ({
-    at: ticks(at, 'Controller position', 0),
+    at: numeric(at, 'Controller position', 0, regionLength - 1, true),
     controller: numeric(controller, 'MIDI controller number', 0, 127, true),
     value: numeric(value, 'MIDI controller value', 0, 127, true),
   }));
@@ -418,10 +418,13 @@ function editNotes(
       return {
         ...region,
         notes: newNotes(project, op.notes, region.length),
-        controllers: copyControllers(op.controllers === undefined ? [] : op.controllers),
+        controllers: copyControllers(
+          op.controllers === undefined ? [] : op.controllers,
+          region.length,
+        ),
       };
     case 'setControllers':
-      return { ...region, controllers: copyControllers(op.controllers) };
+      return { ...region, controllers: copyControllers(op.controllers, region.length) };
     case 'removeNotes':
     case 'setNotes': {
       if (!Array.isArray(op.notes)) reject('invalid', 'Supply the notes to edit as a list.');

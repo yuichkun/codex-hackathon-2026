@@ -49,6 +49,7 @@ function compileTrack(track: Track, audioPath?: (file: string) => string): PlanT
       notes.push({ start, length, pitch: note.pitch, velocity: note.velocity });
     }
     for (const event of region.controllers) {
+      if (event.at < 0 || event.at >= region.length) continue;
       controllers.push({ ...event, at: region.start + event.at });
     }
   }

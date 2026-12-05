@@ -457,6 +457,28 @@ describe('apply', () => {
     expect(noteRegion(generated, 'r2').notes).toHaveLength(2);
   });
 
+  it.each([
+    { op: 'setControllers', region: 'r1', controllers: [], author: human },
+    { op: 'replaceNotes', region: 'r2', notes: [note], controllers: [], author: runtime },
+  ] satisfies (Op & { author: Author })[])(
+    'accepts controllers only within the region when applying $op',
+    ({ author, ...op }) => {
+      const { length } = noteRegion(demo, op.region);
+      const controllers = [0, length - 1].map((at) => ({ ...pedal, at }));
+      const { project } = accepted(demo, [{ ...op, controllers }], author);
+      expect(noteRegion(project, op.region).controllers).toEqual(controllers);
+
+      for (const at of [length, length + 1]) {
+        expect(
+          apply(demo, {
+            author,
+            ops: [{ ...op, controllers: [controllers[0]!, { ...pedal, at }] }],
+          }),
+        ).toMatchObject({ ok: false, error: { index: 0, code: 'invalid' } });
+      }
+    },
+  );
+
   it('refuses to shrink a manual region past a recorded controller', () => {
     const lastTick = { ...pedal, at: PPQ - 1 };
     const boundary = { ...pedal, at: PPQ };
