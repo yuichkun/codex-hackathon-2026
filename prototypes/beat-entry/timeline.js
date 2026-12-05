@@ -16,14 +16,17 @@
   function drawPattern(events, bars) {
     const svg = document.createElementNS(svgNamespace, 'svg');
     svg.classList.add('arr-pattern');
-    svg.setAttribute('viewBox', '0 0 ' + bars * stepsPerBar + ' 3');
+    const rows = new Map(window.beatKit.map((voice, i) => [voice.note, i]));
+    svg.setAttribute('viewBox', '0 0 ' + bars * stepsPerBar + ' ' + rows.size);
     svg.setAttribute('preserveAspectRatio', 'none');
     svg.setAttribute('aria-hidden', 'true');
-    const rows = { 36: 2, 38: 1, 42: 0 };
     const path = document.createElementNS(svgNamespace, 'path');
+    const width = events.some(hit => (hit.step + (hit.offset || 0)) % 1 === 0.5) ? 0.42 : 0.82;
     path.setAttribute('d', events.map(event => {
-      const row = rows[event.note];
-      return row === undefined ? '' : 'M' + event.step + ' ' + (row + 0.25) + 'h0.82v0.5h-0.82Z';
+      const row = rows.get(event.note);
+      if (row === undefined) return '';
+      const time = event.step + (event.offset || 0);
+      return 'M' + time + ' ' + (row + 0.25) + 'h' + width + 'v0.5h-' + width + 'Z';
     }).join(' '));
     svg.append(path);
     return svg;
@@ -32,7 +35,7 @@
   window.setupTimeline = function setupTimeline(lane, regions, options) {
     const { createRegion, openRegion, transport, onLengthChange } = options;
     const owner = slot => 'timeline-' + slot;
-    const label = slot => (slot + 1) + '小節目';
+    const label = slot => 'bar ' + (slot + 1);
 
     function focusSlot(slot, control = 'open') {
       if (slot == null) return;
@@ -62,11 +65,11 @@
       if (!play || play.getAttribute('aria-pressed') === String(playing)) return;
       clip.classList.toggle('is-playing', playing);
       play.setAttribute('aria-pressed', String(playing));
-      play.setAttribute('aria-label', label(slot) + 'のリージョンを' + (playing ? '停止' : '再生'));
+      play.setAttribute('aria-label', (playing ? 'Stop' : 'Play') + ' region at ' + label(slot));
     }
 
     function addPlayControl(clip, slot, region) {
-      const play = makeButton('arr-play', label(slot) + 'のリージョンを再生');
+      const play = makeButton('arr-play', 'Play region at ' + label(slot));
       play.dataset.playSlot = slot;
       play.setAttribute('aria-pressed', 'false');
       const head = document.createElement('span');
@@ -102,7 +105,7 @@
       handle.dataset.resizeSlot = slot;
       handle.tabIndex = 0;
       handle.setAttribute('role', 'slider');
-      handle.setAttribute('aria-label', label(slot) + 'のリージョンの長さ');
+      handle.setAttribute('aria-label', 'Length of region at ' + label(slot));
       handle.setAttribute('aria-orientation', 'horizontal');
       handle.setAttribute('aria-valuemin', '1');
       handle.setAttribute('aria-valuemax', maxBars(slot));
@@ -110,7 +113,7 @@
       function preview(bars) {
         clip.style.gridColumnEnd = 'span ' + bars;
         handle.setAttribute('aria-valuenow', bars);
-        handle.setAttribute('aria-valuetext', bars + '小節');
+        handle.setAttribute('aria-valuetext', bars + (bars === 1 ? ' bar' : ' bars'));
       }
       function limit(n) { return Math.max(1, Math.min(maxBars(slot), n)); }
       function commit(bars) {
@@ -183,7 +186,7 @@
         const start = slot;
         const region = regions.get(start);
         if (!region) {
-          const empty = makeButton('arr-empty' + (start === 0 ? ' hint' : ''), label(start) + 'に空のリージョンを作る');
+          const empty = makeButton('arr-empty' + (start === 0 ? ' hint' : ''), 'Create an empty region at ' + label(start));
           empty.dataset.openSlot = start;
           empty.style.gridColumnStart = start + 1;
           empty.addEventListener('click', () => {
@@ -201,7 +204,7 @@
         clip.className = 'arr-clip';
         clip.dataset.slot = start;
         clip.style.gridColumn = (start + 1) + ' / span ' + bars;
-        const open = makeButton('arr-open region', label(start) + 'にあるリージョンを開く');
+        const open = makeButton('arr-open region', 'Open region at ' + label(start));
         open.dataset.openSlot = start;
         open.setAttribute('aria-haspopup', 'dialog');
         open.addEventListener('click', () => openRegion(start));

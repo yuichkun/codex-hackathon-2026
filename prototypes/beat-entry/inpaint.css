@@ -1,5 +1,5 @@
 .inpaint {
-  --roll-height: clamp(132px, 32vh, 264px);
+  --roll-height: clamp(248px, 42vh, 384px);
   min-width: 0;
   padding: 8px clamp(4px, 1.6vw, 16px) 14px;
   background: #fff;
@@ -34,7 +34,7 @@
 .inpaint-play svg { fill: currentColor; }
 .inpaint-panel {
   display: grid;
-  grid-template-columns: clamp(30px, 5vw, 46px) minmax(0, 1fr);
+  grid-template-columns: clamp(64px, 12vw, 82px) minmax(0, 1fr);
   border: 1px solid var(--line, #c8c8c5);
   border-radius: 5px;
   overflow: hidden;
@@ -42,11 +42,15 @@
 .inpaint-lanes {
   display: grid;
   height: var(--roll-height);
-  grid-template-rows: repeat(3, minmax(0, 1fr));
+  grid-template-rows: repeat(var(--lane-count), minmax(0, 1fr));
   background: #f5f5f3;
   border-right: 1px solid #aaa;
 }
-.inpaint-lane-key { width: 100%; height: 100%; min-height: 0; border-radius: 0; border-bottom: 1px solid #dadad6; }
+.inpaint-lane-key {
+  width: 100%; height: 100%; min-height: 0; justify-items: start; padding: 0 6px;
+  font: 500 11px/1.1 system-ui, sans-serif; text-align: left; white-space: nowrap;
+  border-radius: 0; border-bottom: 1px solid #dadad6;
+}
 .inpaint-lane-key:last-of-type { border-bottom: none; }
 @media (hover: hover) {
   .inpaint-lane-key:hover, .inpaint-tools button:enabled:not([aria-pressed="true"]):hover { background: #eeeeeb; }
@@ -57,7 +61,7 @@
   display: grid;
   width: max(100%, calc(var(--steps) * clamp(16px, 2vw, 28px)));
   height: var(--roll-height);
-  grid-template-rows: repeat(3, minmax(0, 1fr));
+  grid-template-rows: repeat(var(--lane-count), minmax(0, 1fr));
   user-select: none;
   touch-action: none;
   cursor: crosshair;
@@ -78,9 +82,9 @@
   cursor: inherit;
   touch-action: inherit;
 }
-.inpaint-row:nth-child(2) { background: #fafaf9; }
-.inpaint-cell:nth-child(4n) { border-right-color: #babbb5; }
-.inpaint-cell:nth-child(16n) { border-right: 2px solid #989992; }
+.inpaint-row:nth-child(even) { background: #fafaf9; }
+.inpaint-cell.beat-end { border-right-color: #babbb5; }
+.inpaint-cell.bar-end { border-right: 2px solid #989992; }
 .inpaint-cell.has-note::before {
   content: "";
   width: 76%;
@@ -95,3 +99,6 @@
 @media (pointer: coarse) {
   .inpaint-tools button { min-width: 44px; min-height: 44px; }
 }
+
+.inpaint-division { margin-left: .4rem; min-height: 32px; font: inherit; color: inherit; background: white; }
+.inpaint-cell.has-substeps::after { content: ""; position: absolute; bottom: 3px; right: 3px; width: 3px; height: 3px; background: #575756; }

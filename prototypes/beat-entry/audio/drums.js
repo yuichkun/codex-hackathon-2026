@@ -3,8 +3,8 @@
 
   const scriptURL = document.currentScript?.src;
   const sampleRoot = scriptURL ? new URL('./', scriptURL) : new URL('audio/', document.baseURI);
-  const voices = new Map([[36, 'kick.wav'], [38, 'snare.wav'], [42, 'hat.wav']].map(
-    ([note, file]) => [note, { note, file, defaultBuffer: null, fallback: null, replacement: null, loading: null, revision: 0 }]
+  const voices = new Map(window.beatKit.map(voice =>
+    [voice.note, { ...voice, defaultBuffer: null, fallback: null, replacement: null, loading: null, revision: 0 }]
   ));
   const pending = [];
   let context = null;
@@ -57,18 +57,37 @@
     return voice.loading;
   }
 
-  function play(voice, velocity, time) {
+  function play(voice, velocity, time, tone) {
     const source = context.createBufferSource();
     const gain = context.createGain();
+    const start = Math.max(context.currentTime, time);
+    const level = velocity / (127 * mixRange);
+    const colour = Number.isFinite(tone) ? 2 * Math.min(1, Math.max(0, tone)) - 1 : 0;
     source.buffer = voice.replacement?.buffer ?? voice.defaultBuffer ?? voice.fallback;
-    gain.gain.value = velocity / (127 * mixRange);
-    source.connect(gain);
+    gain.gain.value = level;
+    let shelf;
+    if (colour !== 0) {
+      // Change attack and overtones on this hit, including on an imported sample.
+      shelf = context.createBiquadFilter();
+      shelf.type = 'highshelf';
+      shelf.frequency.value = Math.min(voice.shelfHz, context.sampleRate * 0.45);
+      shelf.gain.value = colour * (colour < 0 ? 12 : 6);
+      if (colour < 0) {
+        gain.gain.setValueAtTime(level * (1 + 0.85 * colour), start);
+        gain.gain.linearRampToValueAtTime(level, start - colour * 0.006);
+      }
+      source.connect(shelf);
+      shelf.connect(gain);
+    } else {
+      source.connect(gain);
+    }
     gain.connect(output);
     source.onended = () => {
       source.disconnect();
+      shelf?.disconnect();
       gain.disconnect();
     };
-    source.start(Math.max(context.currentTime, time));
+    source.start(start);
     return source;
   }
 
@@ -170,11 +189,11 @@
   }
 
   // A transport owns these scheduled voices and can cancel them on stop or live edits.
-  function schedule(note, velocity, time) {
+  function schedule(note, velocity, time, tone) {
     const voice = voices.get(note);
     if (!enabled || context.state !== 'running' || !voice || !Number.isInteger(velocity)
         || velocity < 1 || velocity > 127 || !Number.isFinite(time)) return null;
-    return play(voice, velocity, time);
+    return play(voice, velocity, time, tone);
   }
 
   window.beatDrums = { prepareKit, enableAudio, send, setSample, schedule };

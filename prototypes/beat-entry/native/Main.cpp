@@ -20,10 +20,12 @@ std::optional<Browser::Resource> loadResource(const juce::String& requestPath)
     const Asset assets[] = {
         {"/", "text/html", BinaryData::index_html, BinaryData::index_htmlSize},
         {"/app.js", "text/javascript", BinaryData::app_js, BinaryData::app_jsSize},
+        {"/kit.js", "text/javascript", BinaryData::kit_js, BinaryData::kit_jsSize},
         {"/calibration-data.js", "text/javascript", BinaryData::calibrationdata_js, BinaryData::calibrationdata_jsSize},
         {"/calibration.js", "text/javascript", BinaryData::calibration_js, BinaryData::calibration_jsSize},
         {"/calibration.css", "text/css", BinaryData::calibration_css, BinaryData::calibration_cssSize},
         {"/sequence-generator.js", "text/javascript", BinaryData::sequencegenerator_js, BinaryData::sequencegenerator_jsSize},
+        {"/decision-client.js", "text/javascript", BinaryData::decisionclient_js, BinaryData::decisionclient_jsSize},
         {"/sequence-input.js", "text/javascript", BinaryData::sequenceinput_js, BinaryData::sequenceinput_jsSize},
         {"/sequence-input.css", "text/css", BinaryData::sequenceinput_css, BinaryData::sequenceinput_cssSize},
         {"/rhythm.js", "text/javascript", BinaryData::rhythm_js, BinaryData::rhythm_jsSize},
@@ -40,7 +42,12 @@ std::optional<Browser::Resource> loadResource(const juce::String& requestPath)
         {"/audio/midi-input.js", "text/javascript", BinaryData::midiinput_js, BinaryData::midiinput_jsSize},
         {"/audio/kick.wav", "audio/wav", BinaryData::kick_wav, BinaryData::kick_wavSize},
         {"/audio/snare.wav", "audio/wav", BinaryData::snare_wav, BinaryData::snare_wavSize},
-        {"/audio/hat.wav", "audio/wav", BinaryData::hat_wav, BinaryData::hat_wavSize}
+        {"/audio/hat.wav", "audio/wav", BinaryData::hat_wav, BinaryData::hat_wavSize},
+        {"/audio/open-hat.wav", "audio/wav", BinaryData::openhat_wav, BinaryData::openhat_wavSize},
+        {"/audio/clap.wav", "audio/wav", BinaryData::clap_wav, BinaryData::clap_wavSize},
+        {"/audio/low-tom.wav", "audio/wav", BinaryData::lowtom_wav, BinaryData::lowtom_wavSize},
+        {"/audio/high-tom.wav", "audio/wav", BinaryData::hightom_wav, BinaryData::hightom_wavSize},
+        {"/audio/ride.wav", "audio/wav", BinaryData::ride_wav, BinaryData::ride_wavSize}
     };
 
     for (const auto& asset : assets)
@@ -64,34 +71,43 @@ std::optional<Browser::Resource> loadResource(const juce::String& requestPath)
 class Page final : public Browser
 {
 public:
-    using Browser::Browser;
+    Page(const Options& options, bool useLocalServer)
+        : Browser(options), localServer(useLocalServer) {}
+
+    juce::String startUrl() const
+    {
+        return localServer ? juce::String{"http://127.0.0.1:3000/"} : getResourceProviderRoot();
+    }
 
     bool pageAboutToLoad(const juce::String& url) override
     {
-        const auto& root = getResourceProviderRoot();
-        return url == root || url == root + "?calibration=1" || url == "about:blank";
+        return url == startUrl() || url == "about:blank"
+            || (!localServer && url == getResourceProviderRoot() + "?calibration=1");
     }
+
+private:
+    const bool localServer;
 };
 
 class Window final : public juce::DocumentWindow
 {
 public:
-    Window() : DocumentWindow({}, juce::Colours::white, DocumentWindow::allButtons)
+    explicit Window(bool useLocalServer) : DocumentWindow({}, juce::Colours::white, DocumentWindow::allButtons)
     {
-        auto options = Browser::Options{}.withNativeIntegrationEnabled()
-                                         .withResourceProvider(loadResource)
-                                         .withKeepPageLoadedWhenBrowserIsHidden();
+        auto options = Browser::Options{}.withKeepPageLoadedWhenBrowserIsHidden();
+        if (!useLocalServer)
+            options = options.withNativeIntegrationEnabled().withResourceProvider(loadResource);
        #if JUCE_WINDOWS
         options = options.withBackend(Browser::Options::Backend::webview2);
        #endif
 
         setUsingNativeTitleBar(true);
-        auto* browser = new Page(options);
+        auto* browser = new Page(options, useLocalServer);
         setContentOwned(browser, false);
         setResizable(true, false);
         centreWithSize(1024, 680);
         setVisible(true);
-        browser->goToURL(Browser::getResourceProviderRoot());
+        browser->goToURL(browser->startUrl());
     }
 
     void closeButtonPressed() override
@@ -105,7 +121,10 @@ class BeatEntry final : public juce::JUCEApplication
 public:
     const juce::String getApplicationName() override { return "BeatEntry"; }
     const juce::String getApplicationVersion() override { return "0.1.0"; }
-    void initialise(const juce::String&) override { window = std::make_unique<Window>(); }
+    void initialise(const juce::String&) override
+    {
+        window = std::make_unique<Window>(getCommandLineParameterArray().contains("--local-server"));
+    }
     void shutdown() override { window.reset(); }
 
 private:

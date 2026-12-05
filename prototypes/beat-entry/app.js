@@ -22,21 +22,23 @@
   const rhythm = window.beatRhythm;
   let activeSlot = null;
   let editMode = false;
+  let request = null;
 
-  const sequence = window.setupSequenceInput(editor.querySelector('.image-pane'), { onToggle: toggleInput });
+  const sequence = window.setupSequenceInput(editor.querySelector('.image-pane'), { onToggle: toggleInput, onDivisionChange: changeDivision });
   const directionPane = editor.querySelector('.direction-pane');
   directionPane.dataset.sequenceDirection = 'true';
   const pad = setupDirectionPad(directionPane, directionChanged, () => {
     const region = current();
-    const { direction, candidates } = region;
+    const { direction, candidates, recommendation } = region;
     remember(activeSlot, () => {
       if (region.direction.density === direction.density && region.direction.tension === direction.tension) return false;
       region.direction = direction;
       region.candidates = candidates;
+      region.recommendation = recommendation;
     });
   });
   const previews = setupCandidates(editor.querySelector('.candidate-strip'), { onApply: applyPreview, transport });
-  const edit = setupInpaint(editor.querySelector('.inpaint-host'), { onRegenerate: repaint, onChangeNote: toggleNote, transport });
+  const edit = setupInpaint(editor.querySelector('.inpaint-host'), { onRegenerate: repaint, onChangeNote: toggleNote, onDivisionChange: changeDivision, transport });
   const examplesButton = editor.querySelector('.performance-examples');
   const importButton = editor.querySelector('.performance-import');
   const midiFile = editor.querySelector('.performance-file');
@@ -71,19 +73,19 @@
       const undo = library.checkpoint();
       library.loadPatterns(patterns);
       examplesButton.dataset.loaded = '';
-      examplesButton.title = '読み込み済み · Groove MIDI Dataset · Google LLC · CC BY 4.0';
+      examplesButton.title = 'Loaded · Groove MIDI Dataset · Google LLC · CC BY 4.0';
       examplesButton.setAttribute('aria-label', examplesButton.title);
       remember(null, () => {
         undo();
         delete examplesButton.dataset.loaded;
         examplesButton.disabled = false;
         examplesButton.title = examplesTitle;
-        examplesButton.setAttribute('aria-label', '実演例を読み込む');
+        examplesButton.setAttribute('aria-label', 'Load performed examples');
         libraryChanged();
       });
       libraryChanged();
     } catch {
-      showImportError(notice, '実演例を取得できませんでした。もう一度試すか、フォルダからMIDIを読み込んでください。');
+      showImportError(notice, 'Could not load the examples. Try again or import a MIDI file.');
     } finally {
       examplesButton.removeAttribute('aria-busy');
       examplesButton.disabled = examplesButton.hasAttribute('data-loaded');
@@ -118,7 +120,7 @@
       });
       libraryChanged();
     } catch {
-      showImportError(notice, 'このMIDIを読み込めませんでした。4/4拍子で、対応するドラムの打点を含むファイルを選んでください。');
+      showImportError(notice, 'Could not read this MIDI file. Choose a 4/4 file with supported drum notes.');
     } finally {
       if (pendingFiles.get(file.name) === notice) pendingFiles.delete(file.name);
     }
@@ -130,14 +132,14 @@
     transport,
     createRegion(slot) {
       remember(slot, () => regions.delete(slot));
-      return { bars: 1, inputEvents: [], direction: { density: 0.5, tension: 0.5 },
+      return { bars: 1, gridDivision: 16, recommendation: null, inputEvents: [], direction: { density: 0.5, tension: 0.5 },
         events: [], confirmed: null, candidates: [], chosen: null, applied: false, paintSeed: 0 };
     },
     openRegion,
     onLengthChange(slot, length) {
       const region = regions.get(slot);
       rememberFields(slot, 'bars', 'events');
-      region.events = rhythm.extend(region.events, region.bars, length, region.direction);
+      region.events = extendRegion(region, length);
       region.bars = length;
       refreshSong();
     }
@@ -187,6 +189,7 @@
 
     if (editor.open && activeSlot === slot) {
       if (!region) {
+        cancelRecommendation();
         pad.close();
         editor.close();
       } else {
@@ -207,18 +210,29 @@
       && saved.direction.density === region.direction.density && saved.direction.tension === region.direction.tension;
     confirm.disabled = !region.inputEvents.length || clean;
     confirm.classList.toggle('confirmed', clean);
-    confirm.setAttribute('aria-label', clean ? '決定済み' : '決定');
+    confirm.setAttribute('aria-label', clean ? 'Confirmed' : 'Confirm');
   }
 
-  function toggleInput(step, note) {
+  function changeDivision(division) {
+    if (current()) current().gridDivision = division;
+  }
+
+  const onset = hit => hit.step + (hit.offset ?? 0);
+  const orderNotes = (a, b) => a.step - b.step || a.note - b.note || onset(a) - onset(b);
+  function newHit(time, note, velocity = 96) {
+    const step = Math.floor(time);
+    return time === step ? { step, note, velocity } : { step, note, velocity, offset: time - step };
+  }
+
+  function toggleInput(time, note) {
     const region = current();
     if (!editor.open || editMode || !region) return;
-    rememberFields(activeSlot, 'inputEvents', 'candidates');
-    const entered = region.inputEvents.some(hit => hit.step === step && hit.note === note);
-    region.inputEvents = entered
-      ? region.inputEvents.filter(hit => hit.step !== step || hit.note !== note)
-      : [...region.inputEvents, { step, note, velocity: 96 }].sort((a, b) => a.step - b.step || a.note - b.note);
-    sequence.show(region.inputEvents);
+    rememberFields(activeSlot, 'inputEvents', 'candidates', 'recommendation');
+    const matches = hit => hit.note === note && onset(hit) === time;
+    region.inputEvents = region.inputEvents.some(matches)
+      ? region.inputEvents.filter(hit => !matches(hit))
+      : [...region.inputEvents, newHit(time, note)].sort(orderNotes);
+    sequence.show(region.inputEvents, region.gridDivision);
     refreshConfirm();
     updateCandidates();
   }
@@ -228,10 +242,46 @@
     updateCandidates();
   }
 
+  function cancelRecommendation() {
+    if (!request) return;
+    const previous = request;
+    request = null;
+    clearTimeout(previous.timer);
+    previous.cancel?.();
+  }
+
+  function requestRecommendation(region) {
+    if (!region.inputEvents.length || region.recommendation || !window.beatDecisions?.recommend) return;
+    const input = region.inputEvents, direction = region.direction;
+    const job = {};
+    request = job;
+    job.timer = setTimeout(() => {
+      if (request !== job) return;
+      try {
+        job.cancel = window.beatDecisions.recommend(input, direction, plan => {
+          if (!plan || request !== job || !editor.open || editMode || current() !== region
+            || region.inputEvents !== input || region.direction !== direction) return;
+          request = null;
+          region.recommendation = { input, direction, plan };
+          region.candidates = window.beatSequence.generate(input, direction, plan);
+          showCandidates(region);
+        });
+      } catch {
+        if (request === job) request = null;
+      }
+    }, 250);
+  }
+
   function updateCandidates() {
+    cancelRecommendation();
     const region = current();
-    region.candidates = region.inputEvents.length ? window.beatSequence.generate(region.inputEvents, region.direction) : [];
+    if (region.recommendation?.input !== region.inputEvents || region.recommendation?.direction !== region.direction) {
+      region.recommendation = null;
+    }
+    region.candidates = region.inputEvents.length
+      ? window.beatSequence.generate(region.inputEvents, region.direction, region.recommendation?.plan) : [];
     showCandidates(region);
+    requestRecommendation(region);
   }
 
   function showCandidates(region) {
@@ -246,7 +296,7 @@
     return first.length === candidate.length && first.every((event, index) => {
       const other = candidate[index];
       return event.note === other.note && event.step === other.step && event.velocity === other.velocity
-        && (event.offset ?? 0) === (other.offset ?? 0);
+        && (event.offset ?? 0) === (other.offset ?? 0) && (event.tone ?? .5) === (other.tone ?? .5);
     });
   }
 
@@ -287,22 +337,57 @@
     return region;
   }
 
+  function extendRegion(region, length) {
+    const events = rhythm.extend(region.events, region.bars, length, region.direction);
+    if (length <= region.bars) return events;
+    // Carry explicit 32nd subdivisions from the last written bar into the
+    // continuation without changing the user's existing bars or expressive timing.
+    const last = (region.bars - 1) * 16;
+    const key = hit => (hit.step % 16) * 128 + hit.note;
+    const lastBar = region.events.filter(hit => hit.step >= last);
+    // Other TR lanes carry their own subdivisions in rhythm.extend.
+    const splitCells = new Set(lastBar.filter(hit => hit.offset === .5 && [36, 38, 42].includes(hit.note)).map(key));
+    if (!splitCells.size) return events;
+    const splitHits = lastBar.filter(hit => splitCells.has(key(hit)));
+    const extended = events.filter(hit => hit.step < last + 16 || !splitCells.has(key(hit)));
+    for (let bar = region.bars; bar < length; bar++) {
+      for (const hit of splitHits) extended.push({ ...hit, step: bar * 16 + hit.step - last });
+    }
+    return extended.sort(orderNotes);
+  }
+
   function repaint(selection) {
     const region = current();
     rememberFields(activeSlot, 'events', 'chosen', 'paintSeed');
-    region.events = rhythm.inpaint(region.events, selection, region.direction, ++region.paintSeed);
+    const before = region.events;
+    const start = Math.floor(selection.start), end = Math.ceil(selection.end);
+    const result = rhythm.inpaint(before, { ...selection, start, end }, region.direction, ++region.paintSeed);
+    if (start === selection.start && end === selection.end) region.events = result;
+    else {
+      const covered = e => e.step >= start && e.step < end && selection.notes.includes(e.note)
+        && onset(e) >= selection.start && onset(e) < selection.end;
+      const changed = result.filter(covered);
+      if (!changed.length && !before.some(covered)) {
+        const guide = result.find(e => e.step === start && selection.notes.includes(e.note));
+        const hit = newHit(selection.start, guide?.note ?? selection.notes[0], guide?.velocity ?? 96);
+        if (guide?.tone !== undefined) hit.tone = guide.tone;
+        changed.push(hit);
+      }
+      region.events = before.filter(e => !covered(e)).concat(changed).sort(orderNotes);
+    }
     return finishNoteEdit(region);
   }
 
-  function toggleNote(step, note) {
+  function toggleNote(time, note, existing) {
     const region = current();
-    const existing = region.events.findIndex(event => event.step === step && event.note === note);
     rememberFields(activeSlot, 'events', 'chosen');
-    if (existing >= 0) {
-      region.events = region.events.filter(event => event.step !== step || event.note !== note);
-    } else {
-      region.events = [...region.events, { step, note, velocity: 96 }]
-        .sort((left, right) => left.step - right.step || left.note - right.note);
+    const removed = new Set(existing);
+    if (removed.size) region.events = region.events.filter(e => !removed.has(e));
+    else {
+      const hit = newHit(time, note);
+      const reference = region.events.find(e => e.note === note) ?? region.events[0];
+      if (reference?.tone !== undefined) hit.tone = reference.tone;
+      region.events = [...region.events, hit].sort(orderNotes);
     }
     return finishNoteEdit(region);
   }
@@ -310,7 +395,8 @@
   function setMode(editing, restoreCandidates = false) {
     const region = current();
     editMode = editing;
-    importButton.title = editing ? 'フィルの実演MIDIを読み込む' : 'ビートの実演MIDIを読み込む';
+    cancelRecommendation();
+    importButton.title = editing ? 'Import a performed MIDI fill' : 'Import a performed MIDI beat';
     importButton.setAttribute('aria-label', importButton.title);
     editButton.hidden = !region.applied;
     editButton.setAttribute('aria-pressed', String(editing));
@@ -320,10 +406,12 @@
       edit.show(region);
     } else {
       edit.hide();
-      sequence.show(region.inputEvents);
+      sequence.show(region.inputEvents, region.gridDivision);
       refreshConfirm();
-      if (restoreCandidates) showCandidates(region);
-      else updateCandidates();
+      if (restoreCandidates) {
+        showCandidates(region);
+        requestRecommendation(region);
+      } else updateCandidates();
     }
   }
 
@@ -342,6 +430,7 @@
   editor.addEventListener('close', () => {
     // The browser queues close. Another region may already be open when it arrives.
     if (editor.open || activeSlot === null) return;
+    cancelRecommendation();
     pad.close();
     previews.hide();
     edit.hide();
@@ -369,7 +458,7 @@
   }
   function showSongPlaying(playing) {
     songPlay.setAttribute('aria-pressed', String(playing));
-    songPlay.setAttribute('aria-label', playing ? 'タイムラインを停止' : 'タイムラインを再生');
+    songPlay.setAttribute('aria-label', playing ? 'Stop timeline' : 'Play timeline');
     songHead.hidden = !playing;
   }
   songPlay.addEventListener('click', async () => {

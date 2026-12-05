@@ -11,10 +11,12 @@ FetchContent_MakeAvailable(JUCE)
 juce_add_binary_data(BeatEntryPage SOURCES
     ../index.html
     ../app.js
+    ../kit.js
     ../calibration-data.js
     ../calibration.js
     ../calibration.css
     ../sequence-generator.js
+    ../decision-client.js
     ../sequence-input.js
     ../sequence-input.css
     ../rhythm.js
@@ -31,7 +33,12 @@ juce_add_binary_data(BeatEntryPage SOURCES
     ../audio/midi-input.js
     ../audio/kick.wav
     ../audio/snare.wav
-    ../audio/hat.wav)
+    ../audio/hat.wav
+    ../audio/open-hat.wav
+    ../audio/clap.wav
+    ../audio/low-tom.wav
+    ../audio/high-tom.wav
+    ../audio/ride.wav)
 juce_add_gui_app(BeatEntry
     PRODUCT_NAME BeatEntry
     BUNDLE_ID org.codexhackathon.beatentry

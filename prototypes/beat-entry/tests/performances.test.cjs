@@ -42,7 +42,7 @@ test('preserves source bars, PPQ timing, velocity and same-cell flams', () => {
     [36, 118, 0], [38, 52, 1], [38, 91, 1], [42, 7, 15],
   ]);
   assert.deepEqual(bars[1].events, [
-    { step: 0, note: 38, offset: 0, velocity: 48 }, { step: 0, note: 42, offset: 0, velocity: 127 },
+    { step: 0, note: 45, offset: 0, velocity: 48 }, { step: 0, note: 46, offset: 0, velocity: 127 },
   ]);
   assert.deepEqual(bars.flatMap(p => p.events.map(e => Math.round((16 * p.bar + e.step + e.offset) * 30))),
     [0, 28, 30, 479, 480, 480, 1440]);
@@ -57,12 +57,12 @@ test('type 1 filters pitched channels and skips tempo, controllers, SysEx and un
   ];
   const bytes = Buffer.concat([file(tracks, { ppq: 240 }), chunk('XTRA', [142, 2])]);
   const [{ events }] = parseMidi(new DataView(bytes.buffer, bytes.byteOffset, bytes.length), source);
-  assert.deepEqual(events.map(e => [e.note, e.velocity, e.step]), [[42, 108, 0], [42, 33, 1], [42, 56, 2]]);
+  assert.deepEqual(events.map(e => [e.note, e.velocity, e.step]), [[46, 108, 0], [42, 33, 1], [51, 56, 2]]);
   assert.ok(Math.abs(events[2].offset - 8 / 60) < 1e-12);
 });
 
 test('single-channel drum imports accepted and ambiguous multichannel files rejected', () => {
-  assert.equal(parseMidi(file([[0, 0x92, 41, 119, 0, 0x92, 70, 30, ...end]]), source)[0].events[0].note, 38);
+  assert.equal(parseMidi(file([[0, 0x92, 41, 119, 0, 0x92, 70, 30, ...end]]), source)[0].events[0].note, 45);
   assert.throws(() => parseMidi(file([[0, 0x90, 36, 40, 0, 0x91, 42, 30, ...end]]), source), /channel/);
   assert.throws(() => parseMidi(file([[0, 0x90, 36, 40, 0, 0x90, 94, 30, ...end]]), source), /channel/);
 });
@@ -141,4 +141,17 @@ test('preprocessed hits use their nearest display step, including ties and the l
   const parsed = parseMidi(kit, source);
   assert.deepEqual(loadPatterns(parsed), parsed);
   restore();
+});
+
+test('all eight kit notes stay distinct after MIDI import and library validation', () => {
+  const notes = [36, 38, 39, 42, 45, 46, 50, 51];
+  const bytes = file([[...notes.flatMap(note => [0, 0x99, note, 95]), ...end]]);
+  const patterns = parseMidi(bytes, source);
+  assert.deepEqual(patterns[0].events.map(hit => hit.note), notes);
+  const restore = checkpoint();
+  try {
+    assert.deepEqual(loadPatterns(patterns)[0].events, patterns[0].events);
+  } finally {
+    restore();
+  }
 });

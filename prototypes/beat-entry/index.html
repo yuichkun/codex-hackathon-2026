@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ja">
+<html lang="en">
   <head>
     <meta charset="utf-8">
     <meta name="color-scheme" content="only light">
@@ -160,6 +160,7 @@
     <link rel="stylesheet" href="./inpaint.css">
     <link rel="stylesheet" href="./calibration.css">
     <link rel="stylesheet" href="./sequence-input.css">
+    <script defer src="./kit.js"></script>
     <script defer src="./audio/drums.js"></script>
     <script defer src="./audio/midi-input.js"></script>
     <script defer src="./performances.js"></script>
@@ -173,46 +174,47 @@
     <script defer src="./calibration.js"></script>
     <script defer src="./sequence-generator.js"></script>
     <script defer src="./sequence-input.js"></script>
+    <script defer src="./decision-client.js"></script>
     <script defer src="./app.js"></script>
   </head>
   <body>
     <main id="beat-entry">
-      <section class="timeline" aria-label="タイムライン">
-        <button class="song-play" type="button" aria-label="タイムラインを再生" aria-pressed="false" hidden></button>
+      <section class="timeline" aria-label="Timeline">
+        <button class="song-play" type="button" aria-label="Play timeline" aria-pressed="false" hidden></button>
         <span class="song-head" aria-hidden="true" hidden></span>
         <div class="ruler" aria-hidden="true"></div>
-        <div class="lane" role="group" aria-label="リージョン"></div>
+        <div class="lane" role="group" aria-label="Regions"></div>
       </section>
-      <dialog aria-label="リズム生成">
+      <dialog aria-label="Rhythm generator">
         <div class="candidate-strip" hidden></div>
         <div class="editor-bar">
-          <div class="color-palette" role="group" aria-label="丸の色">
-            <button type="button" data-color="red" aria-label="赤" aria-pressed="false"></button>
-            <button type="button" data-color="blue" aria-label="青" aria-pressed="false"></button>
-            <button type="button" data-color="yellow" aria-label="黄" aria-pressed="false"></button>
+          <div class="color-palette" role="group" aria-label="Brush color">
+            <button type="button" data-color="red" aria-label="Red" aria-pressed="false"></button>
+            <button type="button" data-color="blue" aria-label="Blue" aria-pressed="false"></button>
+            <button type="button" data-color="yellow" aria-label="Yellow" aria-pressed="false"></button>
           </div>
-          <div class="performance-tools" role="group" aria-label="実演MIDI">
-            <button type="button" class="performance-examples" aria-label="実演例を読み込む" title="Google Groove MIDI Dataset のビートとフィルを読み込む">
+          <div class="performance-tools" role="group" aria-label="MIDI performances">
+            <button type="button" class="performance-examples" aria-label="Load performance examples" title="Load beats and fills from the Google Groove MIDI Dataset">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 17H6a4.5 4.5 0 0 1-.6-9A6.5 6.5 0 0 1 18 7.5a4.8 4.8 0 0 1 .5 9.5H18M12 11v10m-3.5-3.5L12 21l3.5-3.5"/></svg>
             </button>
-            <button type="button" class="performance-import" aria-label="実演MIDIを読み込む">
+            <button type="button" class="performance-import" aria-label="Import performance MIDI">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 18V6a1 1 0 0 1 1-1h5l2 2.5h9a1 1 0 0 1 1 1V10M2.5 19l3-7h16l-3 7z"/></svg>
             </button>
             <input type="file" class="performance-file" accept=".mid,.midi,audio/midi,audio/x-midi" hidden>
           </div>
-          <button class="confirm" type="button" disabled>決定</button>
+          <button class="confirm" type="button" disabled>Confirm</button>
           <button type="button" class="edit-toggle" aria-pressed="false" hidden>Edit</button>
-          <button class="close" type="button" aria-label="タイムラインに戻る"></button>
+          <button class="close" type="button" aria-label="Return to timeline"></button>
         </div>
         <p class="performance-status" role="status" hidden></p>
         <div class="editor-panes">
-          <section class="image-pane" tabindex="0" aria-label="リズムのイメージ" aria-description="上で色を選び、クリックまたはドラッグで丸を配置。キーボードでは矢印で移動し、スペースまたはEnterで配置。">
+          <section class="image-pane" tabindex="0" aria-label="Rhythm sketch" aria-description="Choose a color, then click or drag to draw. Use the arrow keys to move and Space or Enter to place a mark.">
             <div class="marks" aria-hidden="true"></div>
             <div class="brush-ghost" aria-hidden="true" hidden></div>
           </section>
-          <section class="direction-pane" aria-label="方向パッド">
+          <section class="direction-pane" aria-label="Direction pad">
             <div class="direction-pad" role="group" tabindex="0"
-                 aria-label="左右で密度、上下でテンションを調整"
+                 aria-label="Use left and right to adjust density, and up and down to adjust tension."
                  aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown">
               <div class="direction-area" aria-hidden="true">
                 <svg class="direction-guide" viewBox="0 0 100 100" preserveAspectRatio="none">
@@ -223,7 +225,7 @@
             </div>
           </section>
         </div>
-        <section class="inpaint-host" aria-label="ビート編集" hidden></section>
+        <section class="inpaint-host" aria-label="Beat editor" hidden></section>
       </dialog>
     </main>
     <script>
@@ -395,9 +397,15 @@
         const pad = pane.querySelector(".direction-pad");
         const area = pane.querySelector(".direction-area");
         const guide = pane.querySelector(".direction-guide line");
+        const sequence = pane.dataset.sequenceDirection === "true";
         let region = null;
         let pointer = null;
         let recorded = false;
+
+        if (sequence) {
+          pad.setAttribute("aria-keyshortcuts", "ArrowLeft ArrowRight ArrowUp ArrowDown Home");
+          pad.setAttribute("aria-description", "Press Home to return both axes to the center.");
+        }
 
         function draw() {
           const { density, tension } = region.direction;
@@ -407,16 +415,19 @@
           area.style.setProperty("--puck-y", y + "%");
           guide.setAttribute("x2", x);
           guide.setAttribute("y2", y);
-          const sequence = pane.dataset.sequenceDirection === "true";
-          const horizontal = sequence ? "複雑度" : "密度";
-          const vertical = sequence ? "アグレッシブさ" : "テンション";
+          const horizontal = sequence ? "Chill to Jazz" : "Density";
+          const vertical = sequence ? "Acoustic to Metal" : "Tension";
           pad.setAttribute("aria-label",
-            `${horizontal} ${Math.round(x)}%、${vertical} ${Math.round(tension * 100)}%。左右で${horizontal}、上下で${vertical}を調整`);
+            `${horizontal} ${Math.round(x)}%, ${vertical} ${Math.round(tension * 100)}%. Adjust with the arrow keys.`);
         }
 
         function update(density, tension) {
           density = Math.max(0, Math.min(1, density));
           tension = Math.max(0, Math.min(1, tension));
+          if (sequence) {
+            if (Math.abs(density - 0.5) <= 0.035) density = 0.5;
+            if (Math.abs(tension - 0.5) <= 0.035) tension = 0.5;
+          }
           if (density === region.direction.density && tension === region.direction.tension) return;
           if (pointer === null || !recorded) beforeChange();
           recorded = pointer !== null;
@@ -468,6 +479,10 @@
           if (!region) return;
           let { density, tension } = region.direction;
           switch (event.key) {
+            case "Home":
+              if (!sequence) return;
+              density = tension = 0.5;
+              break;
             case "ArrowLeft": density -= 0.05; break;
             case "ArrowRight": density += 0.05; break;
             case "ArrowDown": tension -= 0.05; break;

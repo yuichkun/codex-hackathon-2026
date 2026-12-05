@@ -13,10 +13,10 @@ function setup() {
   const window = Object.assign(new EventTarget(), {
     beatDrums: {
       async enableAudio() { return clock; },
-      schedule(note, velocity, time) {
+      schedule(note, velocity, time, tone) {
         if (clock.state !== 'running') return null;
         const source = new EventTarget();
-        const call = { note, velocity, time, source, stopped: false, ended: false };
+        const call = { note, velocity, time, tone, source, stopped: false, ended: false };
         source.stop = () => { call.stopped = true; };
         calls.push(call);
         return source;
@@ -197,4 +197,31 @@ test('replacing and undoing a sample changes the next hit while keeping ringing 
   const kicks = audibleBefore(0.32).filter(hit => hit.note === 36);
   assert.deepEqual(kicks.map(hit => hit.source.sound), ['bundled', 'replacement', 'bundled']);
   assert.equal(calls.filter(hit => hit.note === 42 && hit.time < 0.32).length, 3);
+});
+
+test('same-slot 32nds retain separate times and tones, including a live tone edit', async () => {
+  const { transport, runThrough, audibleBefore } = setup();
+  const first = { step: 0, note: 36, velocity: 96 };
+  const second = { ...first, offset: .5, tone: .1 };
+  await transport.play('edit', [first, second], 16);
+  runThrough(.04);
+  transport.update('edit', [first, { ...second, tone: .92 }], 16);
+  runThrough(2.1);
+  const hits = audibleBefore(2.1);
+  assertPerformance(hits, [[36,96,.025], [36,96,.0875], [36,96,2.025], [36,96,2.0875]]);
+  assert.deepEqual(hits.map(hit => hit.tone), [undefined, .92, undefined, .92]);
+});
+
+test('editing a tom pickup during playback leaves the seven other TR voices intact', async () => {
+  const { transport, runThrough, audibleBefore } = setup();
+  const notes = [51,46,42,50,45,39,38,36];
+  const phrase = notes.map((note, i) => ({ note, step: 1, offset: .5, velocity: 70 + i, tone: i / 8 }));
+  await transport.play('edit', phrase, 16);
+  runThrough(.04);
+  transport.update('edit', phrase.filter(hit => hit.note !== 50), 16);
+  runThrough(.24);
+  const expected = phrase.filter(hit => hit.note !== 50);
+  const heard = audibleBefore(.24);
+  assertPerformance(heard, expected.map(hit => [hit.note, hit.velocity, .2125]));
+  assert.deepEqual(heard.map(hit => hit.tone), expected.map(hit => hit.tone));
 });

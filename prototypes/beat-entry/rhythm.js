@@ -2,6 +2,7 @@
   'use strict';
   const kit = [36, 38, 42];
   const host = window;
+  const editKit = host.beatKit?.map(voice => voice.note) ?? kit;
   const indexedTakes = new WeakMap();
   const colors = new Set(['red', 'blue', 'yellow']);
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -204,10 +205,13 @@
       if (s % 4 === 2) return 0.23;
       return s === 7 || s === 15 ? 0.17 : 0.07;
     }
-    if (note === 38) {
+    if (note === 38 || note === 39) {
       if (s % 8 === 4) return 0.96;
       return s === 3 || s === 11 || s === 15 ? 0.17 : 0.045;
     }
+    if (note === 45 || note === 50) return s >= 12 ? 0.31 : 0.08;
+    if (note === 46) return s % 4 === 2 ? 0.57 : 0.06;
+    if (note === 51) return s % 4 === 0 ? 0.76 : 0.12;
     if (s % 4 === 0) return 0.77;
     return s % 2 === 0 ? 0.70 : 0.14;
   }
@@ -465,6 +469,12 @@
         }
       }
     }
+    for (const note of notes) {
+      const tone = context.findLast(hit => hit.note === note && Number.isFinite(hit.tone))?.tone;
+      if (tone !== undefined) {
+        for (const hit of output) if (hit.note === note) hit.tone = tone;
+      }
+    }
     return output;
   }
 
@@ -480,6 +490,12 @@
     const performance = rangePerformance('beat', source.filter(e => e.step >= start - 16),
       start, end, notes, direction, 0, unmasked);
     const extra = drawRange(source, start, start, end, notes, direction, ['extend', source, start], unmasked, performance);
+    // A clap, tom or cymbal can define the identity of a bar all on its own.
+    // Carry the last bar's orchestration forward with its performed flams and accents.
+    const accents = source.filter(e => e.step >= start - 16 && editKit.includes(e.note) && !kit.includes(e.note));
+    for (let barStart = start; barStart < end; barStart += 16) {
+      for (const hit of accents) extra.push({ ...hit, step: barStart + hit.step % 16 });
+    }
     const soundingBars = new Set(extra.map(e => Math.floor(e.step / 16)));
     const random = randomFor(['anchor', source, start]);
     for (let bar = start / 16; bar < end / 16; bar++) {
@@ -496,7 +512,7 @@
     const start = Math.max(0, Math.floor(selection.start));
     const end = Math.max(0, Math.floor(selection.end));
     const selected = new Set(selection.notes || []);
-    const notes = kit.filter(note => selected.has(note));
+    const notes = editKit.filter(note => selected.has(note)).sort((a, b) => a - b);
     if (!(end > start) || !notes.length) return source;
     const length = Math.ceil(Math.max(end, (source.at(-1)?.step ?? -1) + 1) / 16) * 16;
     const mask = step => step >= start && step < end;

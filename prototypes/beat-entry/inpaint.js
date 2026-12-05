@@ -1,11 +1,6 @@
 (() => {
   'use strict';
 
-  const lanes = [
-    { note: 42, name: 'ハイハット', icon: 'M3 8l9-3 9 3H3zm0 3h18m-9 0v8m-4 0h8' },
-    { note: 38, name: 'スネア', icon: 'M3 8q9-5 18 0v8q-9 5-18 0V8zm0 0q9 5 18 0M6 10l2 7 3-6 3 6 3-7' },
-    { note: 36, name: 'キック', icon: 'M20 11a8 8 0 1 1-16 0 8 8 0 1 1 16 0zM6 17l-2 4m14-4 2 4m-8-10 2 5' },
-  ];
   const icons = {
     range: 'M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6',
     pencil: 'm4 16 11-11a2 2 0 0 1 3 0l1 1a2 2 0 0 1 0 3L8 20l-5 1 1-5zm9-9 4 4',
@@ -29,7 +24,8 @@
     return node;
   }
 
-  function setupInpaint(container, { onRegenerate, onChangeNote, transport }) {
+  function setupInpaint(container, { onRegenerate, onChangeNote, onDivisionChange, transport }) {
+    const lanes = window.beatKit;
     const owner = 'inpaint';
     const tools = div('inpaint-tools');
     function tool(name, label) {
@@ -41,11 +37,11 @@
       tools.append(button);
       return button;
     }
-    const range = tool('range', '範囲を選択');
-    const pencil = tool('pencil', 'ノートを追加・削除');
-    const regenerate = tool('regenerate', '選択範囲を再生成');
+    const range = tool('range', 'Select range');
+    const pencil = tool('pencil', 'Add or remove notes');
+    const regenerate = tool('regenerate', 'Regenerate selection');
     if (typeof navigator.requestMIDIAccess === 'function' && window.beatMidiInput) {
-      const connectLabel = 'MIDI入力を接続';
+      const connectLabel = 'Connect MIDI input';
       const midi = tool('midi', connectLabel);
       midi.setAttribute('aria-pressed', 'false');
       midi.addEventListener('click', async () => {
@@ -59,15 +55,15 @@
         }
         midi.disabled = true;
         midi.setAttribute('aria-busy', 'true');
-        midi.setAttribute('aria-label', 'MIDI入力に接続中');
+        midi.setAttribute('aria-label', 'Connecting MIDI input');
         try {
           await window.beatMidiInput.connect();
           midi.setAttribute('aria-pressed', 'true');
-          midi.setAttribute('aria-label', 'MIDI入力を切断');
+          midi.setAttribute('aria-label', 'Disconnect MIDI input');
           midi.removeAttribute('title');
         } catch (error) {
           const denied = error.name === 'NotAllowedError' || error.name === 'SecurityError';
-          midi.title = denied ? 'MIDI入力の使用が許可されていません。再試行' : 'MIDI入力に接続できませんでした。再試行';
+          midi.title = denied ? 'MIDI input permission denied. Retry' : 'Could not connect MIDI input. Retry';
           midi.setAttribute('aria-label', midi.title);
         } finally {
           midi.disabled = false;
@@ -75,7 +71,12 @@
         }
       });
     }
-    const play = tool('play', 'リージョンを再生');
+    const resolution = document.createElement('select');
+    resolution.className = 'inpaint-division';
+    resolution.setAttribute('aria-label', 'Edit grid resolution');
+    for (const size of [8, 16, 32]) resolution.add(new Option('1/' + size, String(size)));
+    tools.append(resolution);
+    const play = tool('play', 'Play region');
     const sampleStatus = document.createElement('p');
     sampleStatus.className = 'inpaint-sample-status';
     sampleStatus.setAttribute('role', 'status');
@@ -87,9 +88,10 @@
       key.type = 'button';
       key.className = 'inpaint-lane-key';
       key.dataset.note = lane.note;
-      const label = lane.name + 'のサンプルを差し替え';
+      const label = 'Replace ' + lane.name + ' sample';
       key.setAttribute('aria-label', label);
-      key.append(icon(lane.icon));
+      key.title = label;
+      key.textContent = lane.name;
       const file = document.createElement('input');
       file.type = 'file';
       file.accept = 'audio/*,.wav';
@@ -109,9 +111,9 @@
           if (sampleStatus.dataset.note === String(lane.note)) sampleStatus.hidden = true;
         } catch {
           if (attempt !== selection) return;
-          key.setAttribute('aria-label', label + '（読み込みに失敗。再試行）');
+          key.setAttribute('aria-label', label + ' (could not load, retry)');
           sampleStatus.dataset.note = lane.note;
-          sampleStatus.textContent = lane.name + 'の音声を読み込めませんでした。別の音声ファイルを選んでください。';
+          sampleStatus.textContent = 'Could not read the ' + lane.name + ' sample. Choose another audio file.';
           sampleStatus.hidden = false;
         }
       });
@@ -120,8 +122,8 @@
     const viewport = div('inpaint-viewport');
     const grid = div('inpaint-grid');
     grid.setAttribute('role', 'grid');
-    grid.setAttribute('aria-label', 'ドラムのノート');
-    grid.setAttribute('aria-description', '矢印キーで移動。範囲選択はShiftと矢印キー。Enterまたはスペースで選択・編集。');
+    grid.setAttribute('aria-label', 'Drum notes');
+    grid.setAttribute('aria-description', 'Use arrow keys to move, Shift and arrows to select, and Enter or Space to edit.');
     grid.setAttribute('aria-multiselectable', 'true');
     const selectionBox = div('inpaint-selection');
     const head = div('inpaint-playhead');
@@ -130,12 +132,14 @@
     selectionBox.hidden = head.hidden = true;
     viewport.append(grid);
     panel.append(labels, viewport);
+    panel.style.setProperty('--lane-count', lanes.length);
     container.classList.add('inpaint');
     container.append(tools, sampleStatus, panel);
     container.hidden = true;
 
     let region = null;
     let steps = 0;
+    let division = 16;
     let cells = [];
     let focus = { row: 0, step: 0 };
     let anchor = null;
@@ -204,6 +208,7 @@
       cells = [];
       grid.replaceChildren();
       grid.style.setProperty('--steps', steps);
+      grid.dataset.division = division;
       for (const [row, lane] of lanes.entries()) {
         const strip = div('inpaint-row');
         strip.setAttribute('role', 'row');
@@ -213,7 +218,10 @@
           button.className = 'inpaint-cell';
           button.type = 'button';
           button.setAttribute('role', 'gridcell');
-          button.dataset.step = step;
+          button.dataset.column = step;
+          button.dataset.step = step * 16 / division;
+          if ((step + 1) % division === 0) button.classList.add('bar-end');
+          else if ((step + 1) % (division / 4) === 0) button.classList.add('beat-end');
           button.dataset.note = lane.note;
           button.dataset.row = row;
           button.tabIndex = step === focus.step && row === focus.row ? 0 : -1;
@@ -224,37 +232,56 @@
       }
       grid.append(selectionBox, head);
     }
+    // Round expressive timing to the closest 32nd for display and pencilling.
+    // A late note at the end of a bar remains in that bar's final cell.
+    function editTime(hit) {
+      const bar = Math.floor(hit.step / 16) * 16;
+      return Math.max(bar, Math.min(bar + 15.5, Math.round(2 * (hit.step + (hit.offset ?? 0))) / 2));
+    }
     function drawNotes() {
-      const notes = new Set(region.events.map(event => event.step + '/' + event.note));
-      for (const button of cells) {
-        const { step, row, note } = button.dataset;
-        const on = notes.has(step + '/' + note);
-        button.classList.toggle('has-note', on);
-        button.setAttribute('aria-label', lanes[row].name + '、' + (Math.floor(step / 16) + 1)
-          + '小節目、' + (step % 16 + 1) + 'ステップ、' + (on ? 'あり' : 'なし'));
+      const notes = new Set(), subdivisions = new Set();
+      for (const hit of region.events) {
+        const time = editTime(hit);
+        const column = Math.floor(time * division / 16);
+        const key = column + '/' + hit.note;
+        (column * 16 / division === time ? notes : subdivisions).add(key);
       }
-      play.disabled = notes.size === 0;
+      for (const button of cells) {
+        const { column, row, note } = button.dataset;
+        const key = column + '/' + note;
+        const on = notes.has(key);
+        button.classList.toggle('has-note', on);
+        button.classList.toggle('has-substeps', subdivisions.has(key));
+        button.setAttribute('aria-label', lanes[row].name + ', bar ' + (Math.floor(column / division) + 1)
+          + ', step ' + (column % division + 1) + (on ? ', on' : ', off')
+          + (subdivisions.has(key) ? ', contains subdivisions' : ''));
+      }
+      play.disabled = !region.events.length;
       if (playing) {
         if (play.disabled) stop();
-        else transport.update(owner, region.events, steps);
+        else transport.update(owner, region.events, region.bars * 16);
       }
     }
     function show(next) {
-      const total = next.bars * 16;
-      if (next !== region || total !== steps) {
+      const nextDivision = next.gridDivision || 16;
+      const total = next.bars * nextDivision;
+      if (next !== region || total !== steps || division !== nextDivision) {
         const sameRegion = next === region;
         const restoreFocus = sameRegion && grid.contains(document.activeElement);
         const scrollLeft = sameRegion ? viewport.scrollLeft : 0;
         endDrag();
         if (!sameRegion) stop();
+        const scale = nextDivision / division;
         region = next;
+        division = nextDivision;
+        resolution.value = String(division);
         steps = total;
-        const fit = point => ({ row: point.row, step: Math.min(steps - 1, point.step) });
+        const fit = point => ({ row: point.row, step: Math.min(steps - 1, Math.floor(point.step * scale)) });
         focus = sameRegion ? fit(focus) : { row: 0, step: 0 };
         buildGrid();
         if (sameRegion) {
           if (anchor && extent) {
-            if (Math.min(anchor.step, extent.step) >= steps) anchor = extent = null;
+            if (scale !== 1 || Math.min(anchor.step, extent.step) >= steps) anchor = extent = null;
             else { anchor = fit(anchor); extent = fit(extent); }
           }
           drawSelection();
@@ -321,10 +348,11 @@
     grid.addEventListener('click', event => {
       const button = event.target.closest('.inpaint-cell');
       if (!region || !button || (mode === 'range' && event.detail !== 0)) return;
-      const point = { step: Number(button.dataset.step), row: Number(button.dataset.row) };
+      const point = { step: Number(button.dataset.column), row: Number(button.dataset.row) };
       focusCell(point, false);
       if (mode === 'pencil') {
-        onChangeNote(point.step, lanes[point.row].note);
+        const time = Number(button.dataset.step), note = lanes[point.row].note;
+        onChangeNote(time, note, region.events.filter(hit => hit.note === note && editTime(hit) === time));
         drawNotes();
       } else {
         anchor = extent = point;
@@ -346,18 +374,25 @@
       }
       focusCell(next, true);
     });
+    resolution.addEventListener('change', () => {
+      if (!region) return;
+      const size = Number(resolution.value);
+      if (onDivisionChange) onDivisionChange(size);
+      else region.gridDivision = size;
+      show(region);
+    });
     range.addEventListener('click', () => setMode('range'));
     pencil.addEventListener('click', () => setMode('pencil'));
     regenerate.addEventListener('click', () => {
       const b = bounds();
       if (!region || !b) return;
-      onRegenerate({ start: b.start, end: b.end, notes: lanes.slice(b.top, b.bottom).map(lane => lane.note) });
+      onRegenerate({ start: b.start * 16 / division, end: b.end * 16 / division, notes: lanes.slice(b.top, b.bottom).map(lane => lane.note) });
       drawNotes();
     });
 
     function setPlaying(active) {
       playing = active;
-      play.setAttribute('aria-label', active ? '再生を停止' : 'リージョンを再生');
+      play.setAttribute('aria-label', active ? 'Stop playback' : 'Play region');
       play.setAttribute('aria-pressed', String(active));
       play.replaceChildren(icon(active ? icons.stop : icons.play));
       if (!active) head.hidden = true;
@@ -376,9 +411,10 @@
       const attempt = ++session;
       setPlaying(true);
       try {
-        await transport.play(owner, region.events, steps, step => {
+        const length = region.bars * 16;
+        await transport.play(owner, region.events, length, step => {
           if (attempt !== session) return;
-          head.style.left = 100 * (step % steps) / steps + '%';
+          head.style.left = 100 * (step % length) / length + '%';
           head.hidden = false;
         }, () => { if (attempt === session) setPlaying(false); });
       } catch (error) {

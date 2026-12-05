@@ -4,6 +4,7 @@ const { readFileSync } = require('node:fs');
 const { runInNewContext } = require('node:vm');
 
 const script = readFileSync(require.resolve('../audio/drums.js'), 'utf8');
+const kitScript = readFileSync(require.resolve('../kit.js'), 'utf8');
 
 class AudioBuffer {}
 
@@ -14,23 +15,32 @@ function setup(fetch = async url => response(url.pathname)) {
   const destination = {};
   const context = new EventTarget();
   function node() {
-    return { connect(target) { this.target = target; }, disconnect() {} };
+    return { connect(target) { this.target = target; }, disconnect() { this.disconnected = true; } };
   }
   Object.assign(context, {
     state: 'running',
     currentTime: 0,
+    sampleRate: 48000,
     destination,
     createBufferSource() {
       const source = { ...node(), start(time) { this.time = time; sources.push(this); } };
       return source;
     },
-    createGain() { return { ...node(), gain: { value: 1 } }; },
+    createGain() {
+      return { ...node(), gain: {
+        value: 1,
+        setValueAtTime(value, time) { this.start = [value, time]; },
+        linearRampToValueAtTime(value, time) { this.end = [value, time]; }
+      } };
+    },
+    createBiquadFilter() { return { ...node(), frequency: { value: 0 }, gain: { value: 0 } }; },
     createWaveShaper: node,
     async decodeAudioData(data) { return data; },
     async resume() { this.state = 'running'; }
   });
   const window = new EventTarget();
   window.AudioContext = function () { return context; };
+  runInNewContext(kitScript, { window });
   runInNewContext(script, {
     window, document: { baseURI: 'http://localhost/' }, URL, performance, fetch, AudioBuffer, ArrayBuffer, CustomEvent
   });
@@ -51,6 +61,25 @@ test('initial loading preserves a hit, but an interrupted live session does not 
   assert.equal(sources.length, 1);
   assert.equal(drums.send([0x99, 42, 100]), true);
   assert.equal(sources.at(-1).buffer, '/audio/hat.wav');
+});
+
+test('all eight kit notes play their bundled WAV over MIDI and allow independent replacement', async () => {
+  const { drums, sources } = setup();
+  const sounds = [[36, 'kick'], [38, 'snare'], [39, 'clap'], [42, 'hat'],
+    [45, 'low-tom'], [46, 'open-hat'], [50, 'high-tom'], [51, 'ride']];
+  await drums.enableAudio();
+  for (const [note, name] of sounds) {
+    const wav = readFileSync(require.resolve('../audio/' + name + '.wav'));
+    assert.equal(wav.toString('ascii', 0, 4), 'RIFF');
+    assert.equal(wav.toString('ascii', 8, 12), 'WAVE');
+    assert.ok(wav.length > 4096);
+    assert.equal(drums.send([0x99, note, 83]), true);
+    assert.equal(sources.at(-1).buffer, '/audio/' + name + '.wav');
+    const own = new AudioBuffer();
+    await drums.setSample(note, own);
+    assert.equal(drums.schedule(note, 96, 0.125, 1).buffer, own);
+  }
+  assert.equal(drums.send([0x99, 37, 83]), false);
 });
 
 test('coincident notes share an output ceiling and quiet samples retain their level', async () => {
@@ -74,6 +103,35 @@ test('coincident notes share an output ceiling and quiet samples retain their le
     const peak = sign * mixedPeak([sign * 0.9, sign * 0.85, sign * 0.6]);
     assert.ok(peak > 0.85 && peak < 1);
   }
+});
+
+test('hit tone shapes the existing sample at its scheduled time and leaves neutral playback dry', async () => {
+  const { drums } = setup();
+  const sample = new AudioBuffer();
+  await drums.enableAudio();
+  await drums.setSample(38, sample);
+  const soft = drums.schedule(38, 127, 1, 0);
+  const neutral = drums.schedule(38, 127, 1, 0.5);
+  const hard = drums.schedule(38, 127, 1, 1);
+  const legacy = drums.schedule(38, 127, 1);
+  for (const hit of [soft, neutral, hard, legacy]) {
+    assert.equal(hit.buffer, sample);
+    assert.equal(hit.time, 1);
+  }
+  assert.equal(soft.target.type, 'highshelf');
+  assert.equal(hard.target.type, 'highshelf');
+  assert.equal(soft.target.frequency.value, hard.target.frequency.value);
+  assert.ok(soft.target.gain.value < 0 && hard.target.gain.value > 0);
+  const envelope = soft.target.target.gain;
+  assert.equal(envelope.start[1], 1);
+  assert.ok(envelope.start[0] < envelope.end[0] && envelope.end[1] > 1);
+  assert.equal(envelope.end[0], neutral.target.gain.value);
+  const output = neutral.target.target;
+  assert.equal(legacy.target.target, output);
+  assert.equal(soft.target.target.target, output);
+  assert.equal(hard.target.target.target, output);
+  soft.onended();
+  assert.ok(soft.disconnected && soft.target.disconnected && soft.target.target.disconnected);
 });
 
 test('undoing the sound that covered a failed kit load retries the default without a silent voice', async () => {

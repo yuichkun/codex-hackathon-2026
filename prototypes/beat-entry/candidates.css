@@ -18,13 +18,13 @@
 .candidate-roll {
   display: grid;
   position: relative;
-  grid-template-columns: repeat(16, minmax(0, 1fr));
-  grid-template-rows: repeat(3, 1fr);
-  height: 36px;
+  grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
+  grid-template-rows: repeat(var(--rows), 1fr);
+  height: max(36px, calc(var(--rows) * 6px));
   margin: 7px 5px 4px;
   align-items: center;
   background: repeating-linear-gradient(to right, #dcddd8 0 1px, transparent 1px 25%),
-    repeating-linear-gradient(to top, #ebebe8 0 1px, transparent 1px calc(100% / 3));
+    repeating-linear-gradient(to top, #ebebe8 0 1px, transparent 1px calc(100% / var(--rows)));
 }
 .candidate-note {
   width: 76%;

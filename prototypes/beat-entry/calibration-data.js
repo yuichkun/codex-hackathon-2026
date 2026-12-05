@@ -8,7 +8,7 @@
   const stepTicks = ppq / 4;
   const steps = 16;
   const onset = e => e.step + (e.offset ?? 0);
-  const generatorGitBlob = '362c9762b348d70518d3b55098770bc5b4c895ae';
+  const generatorGitBlob = 'dd8593ff3f093150908103d59efb9efbb18f4701';
   let sequence = 0;
 
   // Write a one-track Standard MIDI File. The reference notes and MIDI bytes
@@ -50,17 +50,17 @@
   }
 
   const references = Object.freeze([
-    reference('floor-v1', '4つ打ち',
+    reference('floor-v1', 'Four on the Floor',
       [[0,112],[4,104],[8,110],[12,104]], [[4,97],[12,103]],
       [[2,78],[6,71],[10,81],[14,76]]),
-    reference('break-v1', 'シンコペーション',
+    reference('break-v1', 'Syncopation',
       [[0,110],[3,79],[6,97],[10,87],[14,100]],
       [[4,107,1],[7,38,-2],[12,114,1],[15,54]],
       [[0,78],[2,61,2],[4,71],[6,58,2],[8,79],[10,64,2],[12,72],[14,59,2]]),
-    reference('halftime-v1', 'ハーフタイム',
+    reference('halftime-v1', 'Half Time',
       [[0,113],[7,78],[13,90]], [[8,116,2]],
       [[0,82],[2,58,9],[4,74],[6,51,9],[8,81],[10,58,9],[12,72],[14,53,9]]),
-    reference('dialogue-v1', '掛け合い',
+    reference('dialogue-v1', 'Call and Response',
       [[0,108],[2,84],[5,96]], [[8,109],[10,79],[13,103],[15,59,2]],
       [[0,66],[4,60],[8,67],[12,61]])
   ]);

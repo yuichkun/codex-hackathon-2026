@@ -41,9 +41,9 @@ test('unplugging, turning MIDI off, and reconnecting leaves the device available
   assert.equal(port.connection, 'open');
   unplug();
   plugIn();
-  const note = [0x99, 38, 113];
-  port.onmidimessage?.({ data: note });
-  assert.deepEqual(received, [note]);
+  const kitNotes = [36, 38, 39, 42, 45, 46, 50, 51].map(note => Uint8Array.of(0x99, note, 113));
+  for (const data of kitNotes) port.onmidimessage?.({ data });
+  assert.deepEqual(received, kitNotes);
   unplug();
   window.beatMidiInput.disconnect();
   plugIn();

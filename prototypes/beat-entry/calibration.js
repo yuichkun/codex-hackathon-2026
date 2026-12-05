@@ -21,9 +21,9 @@
     const confirm = bar.querySelector('.confirm');
     const strip = dialog.querySelector('.candidate-strip');
     document.body.classList.add('calibration-route');
-    document.title = 'キャリブレーション';
+    document.title = 'Calibration';
     document.querySelector('.timeline').hidden = true;
-    dialog.setAttribute('aria-label', 'キャリブレーション');
+    dialog.setAttribute('aria-label', 'Calibration');
     for (const selector of ['.close', '.edit-toggle', '.performance-tools']) bar.querySelector(selector).hidden = true;
 
     const referenceView = node('section', 'cal-reference');
@@ -41,16 +41,16 @@
     dialog.prepend(referenceView);
 
     const undo = node('button', 'cal-undo', '↶');
-    undo.setAttribute('aria-label', '直前の入力を戻す');
-    undo.title = '直前の入力を戻す';
+    undo.setAttribute('aria-label', 'Undo last input');
+    undo.title = 'Undo last input';
     palette.after(undo);
-    directionPane.prepend(node('span', 'cal-axis', '↑ テンション'));
-    directionPane.append(node('span', 'cal-axis', '密度 →'));
+    directionPane.prepend(node('span', 'cal-axis', '↑ Tension'));
+    directionPane.append(node('span', 'cal-axis', 'Density →'));
 
-    const previews = window.setupCandidates(strip, { transport, onApply() {} });
+    const previews = window.setupCandidates(strip, { transport, notes: [42, 38, 36], onApply() {} });
     for (const button of strip.querySelectorAll('.candidate-apply')) button.hidden = true;
     for (const [i, button] of [...strip.querySelectorAll('.candidate-play')].entries()) {
-      button.append(node('span', 'cal-candidate-name', '候補 ' + (i + 1)));
+      button.append(node('span', 'cal-candidate-name', 'Candidate ' + (i + 1)));
     }
     const status = node('p', 'cal-status');
     status.setAttribute('role', 'status');
@@ -58,8 +58,8 @@
     const footer = node('footer', 'cal-footer');
     const archive = node('div', 'cal-archive');
     const count = node('span', 'cal-count');
-    const download = node('button', 'cal-export', 'JSON書き出し');
-    const next = node('button', 'cal-next', '次のお手本');
+    const download = node('button', 'cal-export', 'Export JSON');
+    const next = node('button', 'cal-next', 'Next reference');
     archive.append(count, download);
     footer.append(archive, next);
     dialog.append(status, footer);
@@ -77,11 +77,11 @@
     function refreshControls() {
       confirm.disabled = saved || !draft.marks.length;
       confirm.classList.toggle('confirmed', saved);
-      confirm.textContent = saved ? '記録済み' : '決定';
+      confirm.textContent = saved ? 'Saved' : 'Confirm';
       next.disabled = !saved;
       undo.disabled = saved || !history.length;
       download.disabled = historyAvailable && !total;
-      count.textContent = historyAvailable ? '記録 ' + total + ' 件' : '記録 — 件';
+      count.textContent = historyAvailable ? total + (total === 1 ? ' trial' : ' trials') : 'Trials unavailable';
     }
 
     function syncTrialCount() {
@@ -95,8 +95,8 @@
     }
 
     function reflectPlayback(active) {
-      play.textContent = active ? '停止' : '再生';
-      play.setAttribute('aria-label', active ? 'お手本を停止' : 'お手本を再生');
+      play.textContent = active ? 'Stop' : 'Play';
+      play.setAttribute('aria-label', active ? 'Stop reference' : 'Play reference');
       play.setAttribute('aria-pressed', String(active));
       if (!active && playhead) playhead.hidden = true;
     }
@@ -107,13 +107,13 @@
       const beats = node('div', 'cal-beats');
       beats.setAttribute('aria-hidden', 'true');
       for (let i = 1; i <= 4; i++) beats.append(node('span', '', String(i)));
-      labels.append(node('span', 'cal-beat-label', '拍'));
+      labels.append(node('span', 'cal-beat-label', 'Beat'));
       grid.append(beats);
-      for (const [note, label] of [[42, 'ハット'], [38, 'スネア'], [36, 'キック']]) {
+      for (const [note, label] of [[42, 'Hi-hat'], [38, 'Snare'], [36, 'Kick']]) {
         const row = node('div', 'cal-reference-lane');
         const hits = reference.events.filter(event => event.note === note);
         row.setAttribute('role', 'img');
-        row.setAttribute('aria-label', label + '、16ステップ中の打点 ' + (hits.map(hit => hit.step + 1).join('、') || 'なし'));
+        row.setAttribute('aria-label', label + ' hits on steps ' + (hits.map(hit => hit.step + 1).join(', ') || 'none'));
         labels.append(node('span', '', label));
         for (const hit of hits) {
           const mark = node('i', 'cal-reference-note');
@@ -147,7 +147,7 @@
       transport.stop();
       previews.hide();
       const reference = references[index];
-      progress.textContent = 'お手本 ' + (index + 1) + ' / ' + references.length;
+      progress.textContent = 'Reference ' + (index + 1) + ' / ' + references.length;
       referenceName.textContent = reference.name;
       drawRoll(reference);
       reflectPlayback(false);
@@ -173,7 +173,7 @@
         }, () => reflectPlayback(false));
       } catch {
         reflectPlayback(false);
-        message('お手本を再生できませんでした。もう一度お試しください。');
+        message('Could not play the reference. Please try again.');
       }
     });
 
@@ -185,7 +185,7 @@
       try {
         saveTrial({ reference, marks: draft.marks, direction: draft.direction, mapping, candidates });
       } catch {
-        message('記録を保存できませんでした。入力は残っています。ブラウザの保存設定や空き容量を確認して、もう一度「決定」を押してください。');
+        message('Could not save this trial. Your input is still here. Check browser storage and select Confirm to try again.');
         return;
       }
       saved = true;
@@ -226,7 +226,7 @@
         setTimeout(() => URL.revokeObjectURL(url), 30000);
         message('');
       } catch {
-        message('記録を書き出せませんでした。ブラウザの保存設定を確認して、もう一度お試しください。');
+        message('Could not export the trials. Check browser storage and try again.');
       }
     });
 
@@ -237,7 +237,7 @@
       index = (references.findIndex(reference => reference.id === lastId) + 1) % references.length;
     } catch {
       historyAvailable = false;
-      message('保存済みの記録を読み出せませんでした。ブラウザの保存設定を確認してください。');
+      message('Could not read saved trials. Check browser storage.');
     }
     startReference();
     window.addEventListener('storage', syncTrialCount);

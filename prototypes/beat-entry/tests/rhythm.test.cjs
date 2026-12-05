@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 
 const browserWindow = {};
 globalThis.window = browserWindow;
+require('../kit.js');
 require('../rhythm.js');
 const rhythm = window.beatRhythm;
 delete globalThis.window;
@@ -333,5 +334,23 @@ test('all three alternating suggestions keep the kick and snare dialogue above p
           && source.offset === hit.offset && source.velocity === hit.velocity)));
       }
     }
+  }
+});
+
+
+test('kit accents retain their voice, audible timing and tone through extension and local fills', () => {
+  const notes = [39,45,46,50,51];
+  const groove = notes.map((note, i) => ({step: i * 2, note, offset: .5, velocity: 80 + i, tone: .3}));
+  const extended = rhythm.extend(groove, 1, 3, direction);
+  for (let bar = 0; bar < 3; bar++) {
+    assert.deepEqual(extended.filter(e => Math.floor(e.step / 16) === bar),
+      groove.map(e => ({...e, step: bar * 16 + e.step})));
+  }
+  for (const note of notes) {
+    const start = groove.find(hit => hit.note === note).step;
+    const others = hits => hits.filter(hit => hit.note !== note || hit.step < start || hit.step >= start + 2);
+    const filled = rhythm.inpaint(extended, {start, end: start+2, notes: [note]}, direction, 5);
+    assert.deepEqual(others(filled), others(extended));
+    assert.notDeepEqual(filled, extended);
   }
 });

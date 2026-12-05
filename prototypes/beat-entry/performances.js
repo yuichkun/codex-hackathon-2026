@@ -1,13 +1,13 @@
 (() => {
   'use strict';
 
-  // Three playable voices. Keep GM kit articulations and Roland TD-11 edge/rim keys
-  // used by the Groove MIDI Dataset (https://magenta.withgoogle.com/datasets/groove).
+  // Keep independent kit voices and map neighboring GM and TD-11 articulations
+  // to the closest playable drum. Channel 10 files retain their original timing.
   const voices = new Map();
   for (const [voice, keys] of [
-    [36, [35, 36]],                                           // Bass drums
-    [38, [37, 38, 39, 40, 41, 43, 45, 47, 48, 50, 58]],       // Snares, clap, toms and TD-11 floor-tom rim
-    [42, [22, 26, 42, 44, 46, 49, 51, 52, 53, 55, 57, 59]],   // Hats, rides and crashes
+    [36, [35, 36]], [38, [37, 38, 40]], [39, [39]],
+    [45, [41, 43, 45, 58]], [50, [47, 48, 50]],
+    [42, [22, 42, 44]], [46, [26, 46]], [51, [49, 51, 52, 53, 55, 57, 59]]
   ]) for (const key of keys) voices.set(key, voice);
 
   const stepAt = position => Math.min(15, Math.round(position));
@@ -167,7 +167,7 @@
       if (!Array.isArray(record.events) || !record.events.length) throw new Error('Performance pattern contains no hits.');
       const events = record.events.map(({ step, note, velocity, offset }) => {
         const position = step + offset;
-        if (!Number.isInteger(step) || step < 0 || step > 15 || ![36, 38, 42].includes(note)
+        if (!Number.isInteger(step) || step < 0 || step > 15 || voices.get(note) !== note
           || !Number.isInteger(velocity) || velocity < 1 || velocity > 127 || !Number.isFinite(offset)
           || position < 0 || position >= 16 || step !== stepAt(position)) throw new Error('Invalid performance hit.');
         return Object.freeze({ step, note, offset, velocity });

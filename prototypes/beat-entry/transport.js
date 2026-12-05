@@ -37,7 +37,7 @@
       minOffset = Math.min(minOffset, offset);
       maxOffset = Math.max(maxOffset, offset);
       pickup = Math.min(pickup, event.step + offset);
-      cell.push({ note: event.note, velocity: event.velocity, offset });
+      cell.push({ note: event.note, velocity: event.velocity, tone: event.tone, offset });
     }
     let nextKey = previous?.nextKey ?? 0;
     for (let step = 0; step < steps.length; step++) {
@@ -81,7 +81,7 @@
     }
     for (let step = first; step <= last; step++) {
       for (const event of steps[step % steps.length]) {
-        const { note, velocity, offset } = event;
+        const { note, velocity, offset, tone } = event;
         const key = step + ':' + event.key;
         if (session.hits.has(key)) continue;
         let time = session.startTime + (step + offset) * stepDuration;
@@ -92,7 +92,7 @@
           if (old && session.startTime + (step + old.offset) * stepDuration >= from) time = from;
         }
         if (time < from || time >= until) continue;
-        const source = window.beatDrums.schedule(note, velocity, time);
+        const source = window.beatDrums.schedule(note, velocity, time, tone);
         if (!source) continue;
         const hit = { source, step, time, event };
         session.hits.set(key, hit);
@@ -131,6 +131,7 @@
     session.pattern = indexEvents(events, length, previousPattern);
     reschedule(session, hit => session.pattern.steps[hit.step % length].some(event =>
       event.key === hit.event.key && event.offset === hit.event.offset && event.velocity === hit.event.velocity
+      && (event.tone ?? 0.5) === (hit.event.tone ?? 0.5)
     ), previousPattern);
   }
 
