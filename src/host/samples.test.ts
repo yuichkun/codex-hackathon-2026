@@ -1,5 +1,5 @@
 // A private temporary library supplies all audio, metadata and change events in these tests.
-import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
@@ -51,19 +51,22 @@ function mp3Fixture() {
 }
 
 describe('the sample library', () => {
+  let fixture: string;
   let library: string;
   let samples: string;
   let catalog: ReturnType<typeof createSampleLibrary>;
 
   beforeEach(async () => {
-    library = await mkdtemp(join(tmpdir(), 'sample-library-'));
+    fixture = await realpath(await mkdtemp(join(tmpdir(), 'sample-library-')));
+    library = join(fixture, 'library');
+    await mkdir(library);
     samples = join(library, 'samples');
     catalog = createSampleLibrary(library);
   });
 
   afterEach(async () => {
     catalog.dispose();
-    await rm(library, { recursive: true, force: true });
+    await rm(fixture, { recursive: true, force: true });
   });
 
   it('indexes nested files, fills metadata from their names, and applies sidecars', async () => {
@@ -132,6 +135,51 @@ describe('the sample library', () => {
     await rename(originals, join(samples, 'moved'));
     await symlink('moved', originals);
     await expect(catalog.bytes(list[0]!.id)).rejects.toThrow('unavailable');
+  });
+
+  it('requires a fresh list after replacing a nested sample folder', async () => {
+    const kit = join(samples, 'drums', 'kit');
+    const oldKit = join(samples, 'drums', 'previous');
+    const name = 'kick.wav';
+    const original = waveFixture();
+    original.writeInt16LE(1024, 44);
+    const replacement = waveFixture();
+    replacement.writeInt16LE(-1024, 44);
+    await mkdir(kit, { recursive: true });
+    await writeFile(join(kit, name), original);
+    await writeFile(join(kit, 'snare.wav'), original);
+
+    const listed = await catalog.list();
+    expect(listed.map((item) => item.path)).toEqual(['drums/kit/kick.wav', 'drums/kit/snare.wav']);
+    for (const item of listed) expect(Buffer.from(await catalog.bytes(item.id))).toEqual(original);
+
+    await rename(kit, oldKit);
+    await mkdir(kit);
+    await writeFile(join(kit, name), replacement);
+    // The snare itself is unchanged. Its containing directory was replaced.
+    await rename(join(oldKit, 'snare.wav'), join(kit, 'snare.wav'));
+    for (const item of listed) await expect(catalog.bytes(item.id)).rejects.toThrow();
+
+    const refreshed = await catalog.list();
+    const current = refreshed.find((item) => item.path === 'drums/kit/kick.wav');
+    const previous = refreshed.find((item) => item.path === 'drums/previous/kick.wav');
+    const snare = refreshed.find((item) => item.path === 'drums/kit/snare.wav');
+    expect(Buffer.from(await catalog.bytes(snare!.id))).toEqual(original);
+    expect(Buffer.from(await catalog.bytes(current!.id))).toEqual(replacement);
+    expect(Buffer.from(await catalog.bytes(previous!.id))).toEqual(original);
+  });
+
+  it('does not adopt a replacement at the approved library name', async () => {
+    await mkdir(samples);
+    await writeFile(join(samples, 'first.wav'), waveFixture());
+    const [first] = await catalog.list();
+    expect(first?.name).toBe('first.wav');
+
+    await rename(library, join(fixture, 'previous-library'));
+    await mkdir(samples, { recursive: true });
+    await writeFile(join(samples, 'replacement.wav'), waveFixture());
+    await expect(catalog.bytes(first!.id)).rejects.toThrow();
+    expect(await catalog.list()).toEqual([]);
   });
 
   it('notifies subscribers when files appear in a previously missing samples folder', async () => {

@@ -1,99 +1,13 @@
 // Index regular audio files under the host's approved library/samples. The page receives
 // relative display paths and stable catalog IDs; only IDs from this index can retrieve bytes.
 import { createHash } from 'node:crypto';
-import { constants, type Stats } from 'node:fs';
-import { lstat, open, readdir, type FileHandle } from 'node:fs/promises';
 import { basename, extname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { CHANNELS, type HostSamples, type SampleInfo } from './api.ts';
 import type { HostContext } from './context.ts';
+import { createSampleFiles, type CatalogFile, type SampleFile } from './sample-files.ts';
 
 const audioExtension = /\.(wav|wave|aif|aiff|aifc|mp3)$/i;
-
-function unavailable(error: unknown) {
-  return (
-    error instanceof Error &&
-    'code' in error &&
-    ['ENOENT', 'ENOTDIR', 'ELOOP', 'EACCES', 'EPERM'].includes(String(error.code))
-  );
-}
-
-// The root comes from host configuration. Each subsequent component comes from readdir,
-// including the components checked again when a previously listed ID is opened.
-async function entryStat(library: string, parts: string[]): Promise<Stats | undefined> {
-  try {
-    let path = library;
-    let stat = await lstat(path);
-    for (const part of parts) {
-      if (!stat.isDirectory()) return;
-      path = join(path, part);
-      stat = await lstat(path);
-    }
-    return stat;
-  } catch (error) {
-    if (!unavailable(error)) throw error;
-  }
-}
-
-async function readRegular<T>(
-  library: string,
-  parts: string[],
-  read: (file: FileHandle, size: number) => Promise<T>,
-): Promise<T | undefined> {
-  const expected = await entryStat(library, parts);
-  if (!expected?.isFile()) return;
-  let handle: FileHandle | undefined;
-  try {
-    const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
-    handle = await open(join(library, ...parts), flags);
-    const actual = await handle.stat();
-    const current = await entryStat(library, parts);
-    if (
-      !actual.isFile() ||
-      !current?.isFile() ||
-      actual.dev !== expected.dev ||
-      actual.ino !== expected.ino ||
-      actual.dev !== current.dev ||
-      actual.ino !== current.ino
-    )
-      return;
-    return await read(handle, actual.size);
-  } catch (error) {
-    if (!unavailable(error)) throw error;
-  } finally {
-    await handle?.close();
-  }
-}
-
-type CatalogFile = { parts: string[]; stamp: string };
-
-async function inventory(library: string) {
-  const files = new Map<string, CatalogFile>();
-  async function visit(parts: string[]) {
-    if (!(await entryStat(library, parts))?.isDirectory()) return;
-    try {
-      const entries = await readdir(join(library, ...parts), { withFileTypes: true });
-      for (const entry of entries) {
-        const child = [...parts, entry.name];
-        if (entry.isDirectory()) await visit(child);
-        else if (
-          entry.isFile() &&
-          (audioExtension.test(entry.name) || entry.name.endsWith('.json'))
-        ) {
-          const info = await entryStat(library, child);
-          if (!info?.isFile()) continue;
-          files.set(child.slice(1).join('/'), {
-            parts: child,
-            stamp: [info.dev, info.ino, info.size, info.mtimeMs, info.ctimeMs].join(':'),
-          });
-        }
-      }
-    } catch (error) {
-      if (!unavailable(error)) throw error;
-    }
-  }
-  await visit(['samples']);
-  return files;
-}
 
 type Metadata = Pick<SampleInfo, 'bpm' | 'key' | 'kind' | 'tags'>;
 
@@ -116,13 +30,12 @@ function fromPath(path: string): Metadata {
   };
 }
 
-async function sidecarMetadata(file: FileHandle, size: number): Promise<Partial<Metadata>> {
+async function sidecarMetadata(file: SampleFile, size: number): Promise<Partial<Metadata>> {
   if (size > 64 * 1024) return {};
-  const buffer = Buffer.alloc(size);
-  const { bytesRead } = await file.read(buffer, 0, size, 0);
+  const buffer = await file.read(0, size);
   let value: unknown;
   try {
-    value = JSON.parse(buffer.toString('utf8', 0, bytesRead));
+    value = JSON.parse(buffer.toString('utf8'));
   } catch {
     return {};
   }
@@ -140,16 +53,14 @@ async function sidecarMetadata(file: FileHandle, size: number): Promise<Partial<
 
 // Cache a small window. Chunked formats skip the audio payload, and unindexed MP3s can
 // count frames of different bitrates without retaining the whole file in memory.
-function headerReader(file: FileHandle, size: number) {
+function headerReader(file: SampleFile, size: number) {
   let start = -1;
   let buffer: Buffer = Buffer.alloc(0);
   return async (offset: number, length: number) => {
     if (offset + length > size) return Buffer.alloc(0);
     if (start < 0 || offset < start || offset + length > start + buffer.length) {
       start = offset;
-      const window = Buffer.alloc(Math.min(16 * 1024, size - offset));
-      const { bytesRead } = await file.read(window, 0, window.length, offset);
-      buffer = window.subarray(0, bytesRead);
+      buffer = await file.read(offset, Math.min(16 * 1024, size - offset));
     }
     return buffer.subarray(offset - start, offset - start + length);
   };
@@ -249,17 +160,24 @@ async function mp3Duration(read: ReadHeader, size: number): Promise<number> {
   return duration;
 }
 
-async function sampleDuration(file: FileHandle, size: number, extension: string): Promise<number> {
+async function sampleDuration(file: SampleFile, size: number, extension: string): Promise<number> {
   const read = headerReader(file, size);
   return extension.toLowerCase() === '.mp3'
     ? mp3Duration(read, size)
     : chunkDuration(read, size, /^\.wave?$/i.test(extension));
 }
 
-type CatalogItem = CatalogFile & { sample: SampleInfo };
+type CatalogItem = { entry: CatalogFile; stamp: string; sample: SampleInfo };
 
 export function createSampleLibrary(libraryDir: string): HostSamples & { dispose(): void } {
-  const library = resolve(libraryDir);
+  return openSampleLibrary(libraryDir, fileURLToPath(new URL('./samples-fs.cjs', import.meta.url)));
+}
+
+function openSampleLibrary(
+  libraryDir: string,
+  workerPath: string,
+): HostSamples & { dispose(): void } {
+  const filesystem = createSampleFiles(resolve(libraryDir), workerPath);
   let cache = new Map<string, CatalogItem>();
   let scanVersion = 0;
   let indexedVersion = 0;
@@ -272,8 +190,10 @@ export function createSampleLibrary(libraryDir: string): HostSamples & { dispose
     if (polling || !listeners.size) return;
     polling = true;
     try {
-      const files = await inventory(library);
-      const next = JSON.stringify([...files].map(([path, file]) => [path, file.stamp]).sort());
+      const files = await filesystem.inventory();
+      const next = JSON.stringify(
+        [...files].map(([path, file]) => [path, file.dirs, file.stamp]).sort(),
+      );
       if (next !== signature) {
         signature = next;
         for (const notify of listeners) notify();
@@ -294,25 +214,25 @@ export function createSampleLibrary(libraryDir: string): HostSamples & { dispose
   return {
     async list() {
       const version = ++scanVersion;
-      const files = await inventory(library);
+      const files = await filesystem.inventory();
       const nextCache = new Map<string, CatalogItem>();
       for (const [path, file] of files) {
         if (!audioExtension.test(path)) continue;
         const extension = extname(path);
         const sidecar =
           files.get(path.slice(0, -extension.length) + '.json') ?? files.get(path + '.json');
-        const stamp = file.stamp + '/' + (sidecar?.stamp ?? '');
+        const stamp = JSON.stringify([file.dirs, file.stamp, sidecar?.stamp]);
         const id = createHash('sha256').update(path).digest('hex');
         const cached = cache.get(id);
         let sample = cached?.stamp === stamp ? cached.sample : undefined;
         if (!sample) {
-          const seconds = await readRegular(library, file.parts, (handle, size) =>
+          const seconds = await filesystem.readRegular(file, (handle, size) =>
             sampleDuration(handle, size, extension),
           );
           if (seconds === undefined) continue;
           const metadata = fromPath(path);
           const extra = sidecar
-            ? await readRegular(library, sidecar.parts, sidecarMetadata)
+            ? await filesystem.readRegular(sidecar, sidecarMetadata)
             : undefined;
           sample = {
             id,
@@ -324,7 +244,7 @@ export function createSampleLibrary(libraryDir: string): HostSamples & { dispose
             tags: [...new Set([...metadata.tags, ...(extra?.tags ?? [])])],
           };
         }
-        nextCache.set(id, { parts: file.parts, stamp, sample });
+        nextCache.set(id, { entry: file, stamp, sample });
       }
       // A slower scan must not replace the IDs from a newer refresh.
       if (version > indexedVersion) {
@@ -336,8 +256,8 @@ export function createSampleLibrary(libraryDir: string): HostSamples & { dispose
         .sort((a, b) => a.path.localeCompare(b.path));
     },
     async bytes(id) {
-      const parts = cache.get(id)?.parts;
-      const bytes = parts && (await readRegular(library, parts, (handle) => handle.readFile()));
+      const entry = cache.get(id)?.entry;
+      const bytes = entry && (await filesystem.readRegular(entry, (file) => file.bytes()));
       if (!bytes) throw new Error('Sample is unavailable. Refresh the sample library.');
       return Uint8Array.from(bytes);
     },
@@ -356,6 +276,7 @@ export function createSampleLibrary(libraryDir: string): HostSamples & { dispose
       };
     },
     dispose() {
+      filesystem.dispose();
       listeners.clear();
       stop();
     },
@@ -363,7 +284,10 @@ export function createSampleLibrary(libraryDir: string): HostSamples & { dispose
 }
 
 export function register(context: HostContext): () => void {
-  const samples = createSampleLibrary(context.paths.library);
+  const samples = openSampleLibrary(
+    context.paths.library,
+    join(context.paths.repo, 'src/host/samples-fs.cjs'),
+  );
   context.ipcMain.handle(CHANNELS.samples, (event, method: unknown, id?: unknown) => {
     const page = context.window()?.webContents;
     if (!page || event.senderFrame !== page.mainFrame) {
