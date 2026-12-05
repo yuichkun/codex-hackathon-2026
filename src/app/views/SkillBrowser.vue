@@ -11,7 +11,7 @@ const emit = defineEmits<{ place: [name: string] }>();
 <template>
   <section class="skill-browser" aria-label="Skill library">
     <header>
-      <h2>Skill library</h2>
+      <h2 class="own-heading">Skill library</h2>
       <span>{{
         track === undefined ? 'Select a track to place a skill.' : `Place on ${track}`
       }}</span>

@@ -447,7 +447,7 @@ onBeforeUnmount(() => {
         <header class="detail-bar" @keydown.space.stop>
           <button
             type="button"
-            class="detail-heading"
+            class="detail-heading as-written"
             :aria-expanded="detailOpen"
             @click="detailOpen = !detailOpen"
           >
@@ -598,7 +598,7 @@ onBeforeUnmount(() => {
   grid-template-rows: auto minmax(0, 1fr);
   height: 100%;
   overflow: hidden;
-  background: var(--panel);
+  background: var(--canvas);
 }
 .studio.library-closed {
   --library-width: 36px;
@@ -667,11 +667,20 @@ h1 {
   min-width: 0;
   min-height: 0;
 }
+.library,
+.assistant,
+.detail {
+  border: var(--dock-line);
+  border-radius: var(--dock-radius);
+  box-shadow: var(--dock-shadow);
+  overflow: hidden;
+}
 .library {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
+  margin: var(--dock-inset) 0 var(--dock-inset) var(--dock-inset);
   background: var(--bg);
-  border-right: 1px solid var(--line);
+  border-right: var(--divider);
 }
 .library-bar {
   display: flex;
@@ -730,11 +739,12 @@ h1 {
 .workspace {
   display: grid;
   grid-template-rows: minmax(0, 1fr) auto;
+  padding-inline: var(--dock-inset);
 }
 .arrangement {
   min-height: 0;
   overflow-y: auto;
-  background: var(--bg);
+  background: var(--canvas-rule), var(--canvas);
 }
 .arrangement :deep(.timeline) {
   border: 0;
@@ -747,12 +757,12 @@ h1 {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   min-height: 0;
+  margin-bottom: var(--dock-inset);
   background: var(--bg);
-  border-top: 1px solid var(--line);
+  border-top: var(--divider);
 }
 .detail.open {
   height: var(--detail-height);
-  border-top-color: var(--fg);
 }
 .detail-resize {
   position: absolute;
@@ -814,9 +824,10 @@ h1 {
 }
 .detail-body {
   /* The bar, the roll's toolbar, ruler and footer, and the velocity lane take the rest. */
-  --note-grid-height: max(133px, calc(var(--detail-height) - 256px));
+  --note-grid-height: max(133px, calc(var(--detail-height) - 258px));
   min-height: 0;
   overflow: auto;
+  background: var(--bg);
 }
 .detail-body :deep(.roll),
 .detail-body :deep(.skill-panel),
@@ -856,9 +867,9 @@ h1 {
 .assistant {
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  margin: var(--dock-inset) var(--dock-inset) var(--dock-inset) 0;
   background: var(--bg);
-  border-left: 1px solid var(--line);
+  border-left: var(--divider);
 }
 .assistant > :deep(.ai-panel) {
   flex: 1 1 0;

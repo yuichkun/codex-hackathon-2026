@@ -1,25 +1,60 @@
-/* The look every view shares. Black on white; colour only says something:
-   who made a change, what is playing, what is selected, what went wrong. */
+/* The look every view shares: one block of values, then the few rules that apply them.
+   It follows den-kit's Tile look: flat fields of colour on white, panels as inset cards
+   with round corners, buttons ruled in ink, clips filled with their maker's colour, and
+   lines ruling the canvas. Another look would be another block of the same names.
+
+   Colour only says something: who made a change, what is playing, what is selected,
+   what went wrong. Views take every colour, font and corner from here. */
 :root {
+  color-scheme: light;
+  /* surfaces, lines and text */
+  --canvas: #ffffff;
+  --grid: #dce5f3;
   --bg: #ffffff;
-  --panel: #f6f6f4;
-  --line: #e2e2de;
-  --fg: #141414;
-  --muted: #7a7a75;
+  --panel: #f7f5f2;
+  --line: #e3e8f1;
+  --line-strong: #1e1919;
+  --fg: #1e1919;
+  --muted: #6e6862;
 
   /* Who did it. */
-  --human: #1d4ed8;
-  --ai: #c2410c;
-  --skill: #0f766e;
+  --human: #0061fe;
+  --ai: #e2470f;
+  --skill: #1e7a3c;
 
   /* State. */
-  --playing: #dc2626;
-  --selected: #141414;
-  --warning: #b45309;
+  --playing: #c8361e;
+  --selected: #1e1919;
+  --warning: #8f5b00;
+  --focus: #0061fe;
 
-  --font: Inter, ui-sans-serif, system-ui, -apple-system, 'Helvetica Neue', sans-serif;
-  --mono: ui-monospace, 'SF Mono', Menlo, monospace;
+  /* type, letter case and corners */
+  --font: 'Schibsted Grotesk', system-ui, sans-serif;
+  --mono: 'DM Mono', ui-monospace, monospace;
+  --font-control: var(--font);
+  --case-control: none;
+  --tracking-control: 0.02em;
+  --weight-title: 700;
+  --heading-prefix: '';
   --radius: 4px;
+  --clip-control: none;
+  --button-fill: transparent;
+  --button-line: 1.5px solid var(--line-strong);
+  --field-fill: var(--panel);
+  --field-line: 1px solid transparent;
+
+  /* panels: inset cards, or flush with a line between them */
+  --dock-inset: 8px;
+  --dock-radius: 14px;
+  --dock-line: 1px solid var(--line);
+  --dock-shadow: 0 1px 2px rgb(0 0 0 / 4%), 0 10px 30px rgb(0 0 0 / 6%);
+  --divider: var(--dock-line);
+  --canvas-rule:
+    linear-gradient(var(--grid) 1px, transparent 1px) 0 0 / 24px 24px,
+    linear-gradient(90deg, var(--grid) 1px, transparent 1px) 0 0 / 24px 24px;
+  /* a clip: how much of its maker's colour fills it, and the text on that fill */
+  --clip-fill: 100%;
+  --clip-text: #ffffff;
 }
 
 * {
@@ -34,24 +69,56 @@ body,
 }
 
 body {
-  background: var(--bg);
+  background: var(--canvas);
   color: var(--fg);
   font-family: var(--font);
   font-size: 13px;
+  font-synthesis: none;
   -webkit-font-smoothing: antialiased;
   user-select: none;
 }
 
 button {
   font: inherit;
+  font-family: var(--font-control);
+  letter-spacing: var(--tracking-control);
+  text-transform: var(--case-control);
   color: inherit;
-  background: var(--bg);
-  border: 1px solid var(--line);
+  background: var(--button-fill);
+  border: var(--button-line);
   border-radius: var(--radius);
+  clip-path: var(--clip-control);
   padding: 4px 10px;
   cursor: pointer;
 }
 
-button:hover {
-  border-color: var(--fg);
+/* A view's own button styles outrank this hover, so it is only the plain button's. */
+button:where(:hover:not(:disabled)) {
+  background: color-mix(in srgb, var(--fg) 8%, var(--button-fill));
+}
+
+:where(select, textarea, input:not([type='range'], [type='checkbox'], [type='radio'])) {
+  font: inherit;
+  color: inherit;
+  background: var(--field-fill);
+  border: var(--field-line);
+  border-radius: var(--radius);
+}
+
+/* Names that people or the AI wrote are shown as written, whatever the look's letter case. */
+.as-written {
+  font-family: var(--font);
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+/* A heading in the app's own words takes the look's control type. */
+.own-heading {
+  font-family: var(--font-control);
+  font-weight: var(--weight-title);
+  letter-spacing: var(--tracking-control);
+  text-transform: var(--case-control);
+}
+.own-heading::before {
+  content: var(--heading-prefix);
 }
