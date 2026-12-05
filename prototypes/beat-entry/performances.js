@@ -16,7 +16,7 @@
     if (kind !== 'beat' && kind !== 'fill') throw new Error('Choose beat or fill for this MIDI performance.');
   }
 
-  function readTrack(bytes, channels) {
+  function readTrack(bytes, channels, tempos) {
     let cursor = 0, tick = 0, running = 0;
     function byte() {
       if (cursor >= bytes.length) throw new Error('Truncated MIDI track.');
@@ -51,8 +51,8 @@
           const channel = channels[status & 15];
           channel.used = true;
           const note = voices.get(key);
-          if (note) channel.hits.push({ tick, note, velocity: value });
-          else if (key < 35 || key > 81) channel.melodicKeys = true;
+          if (note || tempos) channel.hits.push({ tick, sourceNote: key, note: note ?? key, velocity: value });
+          if (!note && (key < 35 || key > 81)) channel.melodicKeys = true;
         }
         continue;
       }
@@ -64,6 +64,12 @@
       if (meta === 0x58 && (size !== 4 || bytes[cursor] !== 4 || bytes[cursor + 1] !== 2 || bytes[cursor + 3] !== 8)) {
         throw new Error('Only regular 4/4 MIDI performances are supported.');
       }
+      if (meta === 0x51 && tempos) {
+        if (size !== 3) throw new Error('Invalid MIDI tempo event.');
+        const micros = bytes[cursor] * 65536 + bytes[cursor + 1] * 256 + bytes[cursor + 2];
+        if (!micros) throw new Error('MIDI tempo must be positive.');
+        tempos.push({ tick, micros });
+      }
       if (meta === 0x2f) {
         if (size || cursor !== bytes.length) throw new Error('Unexpected data after MIDI end-of-track.');
         return;
@@ -73,9 +79,34 @@
     throw new Error('Missing MIDI end-of-track.');
   }
 
+  // MIDI tempo applies from its tick onward. Fold conductor and drum tracks together,
+  // retaining the standard 500,000 microseconds per quarter until a change occurs.
+  function makeClock(tempos, ppq) {
+    const segments = [{ tick: 0, seconds: 0, micros: 500000 }];
+    for (const tempo of tempos.sort((a, b) => a.tick - b.tick)) {
+      const previous = segments[segments.length - 1];
+      if (tempo.tick === previous.tick) {
+        previous.micros = tempo.micros;
+      } else {
+        const seconds = previous.seconds + (tempo.tick - previous.tick) / ppq * previous.micros / 1e6;
+        segments.push({ ...tempo, seconds });
+      }
+    }
+    return tick => {
+      let left = 0, right = segments.length;
+      while (left + 1 < right) {
+        const middle = Math.floor((left + right) / 2);
+        if (segments[middle].tick <= tick) left = middle;
+        else right = middle;
+      }
+      const segment = segments[left];
+      return segment.seconds + (tick - segment.tick) / ppq * segment.micros / 1e6;
+    };
+  }
+
   // Pure parser: no playback, network or library mutations. The caller classifies the
   // performance; a file's title, tempo or note density does not determine beat vs fill.
-  function parseMidi(input, { name, kind } = {}) {
+  function readBars(input, { name, kind } = {}, preserveSource) {
     if (typeof name !== 'string' || !name.trim()) throw new Error('Name the MIDI source.');
     requireKind(kind);
     let bytes;
@@ -93,6 +124,7 @@
     if (!count || (format === 0 && count !== 1)) throw new Error('Invalid MIDI track count.');
     if (!ppq || ppq >= 0x8000) throw new Error('MIDI must use ticks per quarter note (PPQ) rather than SMPTE time.');
     const channels = Array.from({ length: 16 }, () => ({ used: false, hits: [], melodicKeys: false }));
+    const tempos = preserveSource ? [] : null;
     let tracks = 0, cursor = 8 + headerLength;
     while (cursor < bytes.length) {
       if (cursor + 8 > bytes.length) throw new Error('Truncated MIDI chunk header.');
@@ -100,7 +132,7 @@
       cursor += 8;
       if (cursor + size > bytes.length) throw new Error('Truncated MIDI chunk.');
       if (id === 'MTrk') {
-        readTrack(bytes.subarray(cursor, cursor + size), channels);
+        readTrack(bytes.subarray(cursor, cursor + size), channels, tempos);
         tracks++;
       }
       cursor += size;
@@ -114,18 +146,38 @@
     if (!drums?.hits.length) throw new Error('No supported drum notes on channel 10 or a single drum channel.');
     const bars = new Map();
     const barTicks = ppq * 4;
-    for (const { tick, note, velocity } of drums.hits.sort((a, b) => a.tick - b.tick || a.note - b.note)) {
+    const secondsAt = preserveSource ? makeClock(tempos, ppq) : null;
+    // Keep same-tick source events in file order; the searchable library orders ties by kit note.
+    drums.hits.sort((a, b) => a.tick - b.tick || (preserveSource ? 0 : a.note - b.note));
+    for (const { tick, note, sourceNote, velocity } of drums.hits) {
       const bar = Math.floor(tick / barTicks);
       const position = (tick % barTicks) * 4 / ppq;
       const step = stepAt(position);
-      if (!bars.has(bar)) bars.set(bar, []);
-      bars.get(bar).push(Object.freeze({ step, note, offset: position - step, velocity }));
+      if (!bars.has(bar)) {
+        const pattern = { id: 'midi:' + encodeURIComponent(name) + '#' + bar, bar, kind, events: [] };
+        if (secondsAt) {
+          pattern.source = name;
+          pattern.durationSeconds = secondsAt((bar + 1) * barTicks) - secondsAt(bar * barTicks);
+        }
+        bars.set(bar, pattern);
+      }
+      const event = { step, note, offset: position - step, velocity };
+      if (secondsAt) {
+        event.sourceNote = sourceNote;
+        event.seconds = secondsAt(tick) - secondsAt(bar * barTicks);
+      }
+      bars.get(bar).events.push(Object.freeze(event));
     }
     // Leave empty measures out of the search pool; bar always retains the source index.
-    return Object.freeze(Array.from(bars, ([bar, events]) => Object.freeze({
-      id: 'midi:' + encodeURIComponent(name) + '#' + bar, bar, kind, events: Object.freeze(events),
-    })));
+    for (const pattern of bars.values()) {
+      Object.freeze(pattern.events);
+      Object.freeze(pattern);
+    }
+    return Object.freeze([...bars.values()]);
   }
+
+  const parseMidi = (input, options) => readBars(input, options, false);
+  const parseSourceBars = (input, options) => readBars(input, options, true);
 
   let prepared = [];
   let imports = new Map();
@@ -195,5 +247,5 @@
     };
   }
 
-  window.beatPerformances = { getPatterns, parseMidi, importMidi, loadPatterns, checkpoint };
+  window.beatPerformances = { getPatterns, parseMidi, parseSourceBars, importMidi, loadPatterns, checkpoint };
 })();

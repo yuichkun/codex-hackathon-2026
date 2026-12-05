@@ -29,10 +29,16 @@
     ["groove/drummer7/session3/89_neworleans-funk_93_fill_4-4.mid", 1720834, 440, 1, "fill"]
   ];
 
-  window.loadGrooveExamples = async function loadGrooveExamples() {
+  async function downloadArchive() {
     const response = await fetch(archiveUrl, { credentials: 'omit', referrerPolicy: 'no-referrer' });
     if (!response.ok) throw new Error('Groove MIDI Dataset HTTP ' + response.status);
-    const zip = await response.arrayBuffer();
+    return response.arrayBuffer();
+  }
+
+  // The same checksum and bar locators apply to an official download and a locally selected ZIP.
+  window.loadGrooveExamples = async function loadGrooveExamples({ file, sourceBars = false } = {}) {
+    if (file && file.size > 4_000_000) throw new Error('Choose the Groove MIDI-only ZIP (under 4 MB).');
+    const zip = file ? await file.arrayBuffer() : await downloadArchive();
     const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', zip));
     const hash = Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
     if (hash !== archiveHash) throw new Error('Groove MIDI archive checksum mismatch');
@@ -40,8 +46,9 @@
     return Promise.all(entries.map(async ([name, start, size, bar, kind]) => {
       const compressed = new Blob([new Uint8Array(zip, start, size)]);
       const inflated = compressed.stream().pipeThrough(new DecompressionStream('deflate-raw'));
-      const file = await new Response(inflated).arrayBuffer();
-      const patterns = window.beatPerformances.parseMidi(file, { name, kind });
+      const midi = await new Response(inflated).arrayBuffer();
+      const parser = sourceBars ? window.beatPerformances.parseSourceBars : window.beatPerformances.parseMidi;
+      const patterns = parser(midi, { name, kind });
       const phrase = patterns.find(pattern => pattern.bar === bar);
       if (!phrase) throw new Error('Missing performed bar: ' + name);
       return phrase;

@@ -1,0 +1,139 @@
+<!doctype html>
+<!-- Standalone MIDI retrieval and audition. All scripts are local to the prototype. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <title>Beat audition</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="fallback.css">
+    <script defer src="kit.js"></script>
+    <script defer src="audio/drums.js"></script>
+    <script defer src="beatmaker-kit.js"></script>
+    <script defer src="performances.js"></script>
+    <script defer src="groove-examples.js"></script>
+    <script defer src="fallback-kit.js"></script>
+    <script defer src="fallback-retrieval.js"></script>
+    <script defer src="fallback-app.js"></script>
+  </head>
+  <body>
+    <main aria-label="Beat audition">
+      <div class="console">
+        <div class="loaders">
+          <div class="loader">
+            <label class="picker">
+              <input id="kit-files" type="file" accept=".zip,application/zip">
+              <span>Open kit ZIP</span>
+            </label>
+            <output id="kit-status" aria-live="polite">No kit loaded</output>
+          </div>
+          <div class="loader">
+            <div class="midi-actions">
+              <button id="load-grooves" type="button">Load Google MIDI</button>
+              <label class="picker">
+                <input id="grooves-file" type="file" accept=".zip,application/zip">
+                <span>Open MIDI ZIP</span>
+              </label>
+            </div>
+            <output id="groove-status" aria-live="polite">No MIDI loaded</output>
+          </div>
+        </div>
+        <section id="steps" aria-label="Drum pattern, sixteen steps">
+          <div class="voice" role="group" aria-label="Kick">
+            <span class="voice-name" aria-hidden="true">Kick</span>
+            <div class="pads">
+              <div class="beat">
+                <button type="button" data-note="36" data-step="0" aria-label="Kick, step 1" aria-pressed="false">1</button>
+                <button type="button" data-note="36" data-step="1" aria-label="Kick, step 2" aria-pressed="false">2</button>
+                <button type="button" data-note="36" data-step="2" aria-label="Kick, step 3" aria-pressed="false">3</button>
+                <button type="button" data-note="36" data-step="3" aria-label="Kick, step 4" aria-pressed="false">4</button>
+              </div>
+              <div class="beat">
+                <button type="button" data-note="36" data-step="4" aria-label="Kick, step 5" aria-pressed="false">5</button>
+                <button type="button" data-note="36" data-step="5" aria-label="Kick, step 6" aria-pressed="false">6</button>
+                <button type="button" data-note="36" data-step="6" aria-label="Kick, step 7" aria-pressed="false">7</button>
+                <button type="button" data-note="36" data-step="7" aria-label="Kick, step 8" aria-pressed="false">8</button>
+              </div>
+              <div class="beat">
+                <button type="button" data-note="36" data-step="8" aria-label="Kick, step 9" aria-pressed="false">9</button>
+                <button type="button" data-note="36" data-step="9" aria-label="Kick, step 10" aria-pressed="false">10</button>
+                <button type="button" data-note="36" data-step="10" aria-label="Kick, step 11" aria-pressed="false">11</button>
+                <button type="button" data-note="36" data-step="11" aria-label="Kick, step 12" aria-pressed="false">12</button>
+              </div>
+              <div class="beat">
+                <button type="button" data-note="36" data-step="12" aria-label="Kick, step 13" aria-pressed="false">13</button>
+                <button type="button" data-note="36" data-step="13" aria-label="Kick, step 14" aria-pressed="false">14</button>
+                <button type="button" data-note="36" data-step="14" aria-label="Kick, step 15" aria-pressed="false">15</button>
+                <button type="button" data-note="36" data-step="15" aria-label="Kick, step 16" aria-pressed="false">16</button>
+              </div>
+            </div>
+          </div>
+          <div class="voice" role="group" aria-label="Snare">
+            <span class="voice-name" aria-hidden="true">Snare</span>
+            <div class="pads">
+              <div class="beat">
+                <button type="button" data-note="38" data-step="0" aria-label="Snare, step 1" aria-pressed="false">1</button>
+                <button type="button" data-note="38" data-step="1" aria-label="Snare, step 2" aria-pressed="false">2</button>
+                <button type="button" data-note="38" data-step="2" aria-label="Snare, step 3" aria-pressed="false">3</button>
+                <button type="button" data-note="38" data-step="3" aria-label="Snare, step 4" aria-pressed="false">4</button>
+              </div>
+              <div class="beat">
+                <button type="button" data-note="38" data-step="4" aria-label="Snare, step 5" aria-pressed="false">5</button>
+                <button type="button" data-note="38" data-step="5" aria-label="Snare, step 6" aria-pressed="false">6</button>
+                <button type="button" data-note="38" data-step="6" aria-label="Snare, step 7" aria-pressed="false">7</button>
+                <button type="button" data-note="38" data-step="7" aria-label="Snare, step 8" aria-pressed="false">8</button>
+              </div>
+              <div class="beat">
+                <button type="button" data-note="38" data-step="8" aria-label="Snare, step 9" aria-pressed="false">9</button>
+                <button type="button" data-note="38" data-step="9" aria-label="Snare, step 10" aria-pressed="false">10</button>
+                <button type="button" data-note="38" data-step="10" aria-label="Snare, step 11" aria-pressed="false">11</button>
+                <button type="button" data-note="38" data-step="11" aria-label="Snare, step 12" aria-pressed="false">12</button>
+              </div>
+              <div class="beat">
+                <button type="button" data-note="38" data-step="12" aria-label="Snare, step 13" aria-pressed="false">13</button>
+                <button type="button" data-note="38" data-step="13" aria-label="Snare, step 14" aria-pressed="false">14</button>
+                <button type="button" data-note="38" data-step="14" aria-label="Snare, step 15" aria-pressed="false">15</button>
+                <button type="button" data-note="38" data-step="15" aria-label="Snare, step 16" aria-pressed="false">16</button>
+              </div>
+            </div>
+          </div>
+          <div class="voice" role="group" aria-label="Hi-hat">
+            <span class="voice-name" aria-hidden="true">Hi-hat</span>
+            <div class="pads">
+              <div class="beat">
+                <button type="button" data-note="42" data-step="0" aria-label="Hi-hat, step 1" aria-pressed="false">1</button>
+                <button type="button" data-note="42" data-step="1" aria-label="Hi-hat, step 2" aria-pressed="false">2</button>
+                <button type="button" data-note="42" data-step="2" aria-label="Hi-hat, step 3" aria-pressed="false">3</button>
+                <button type="button" data-note="42" data-step="3" aria-label="Hi-hat, step 4" aria-pressed="false">4</button>
+              </div>
+              <div class="beat">
+                <button type="button" data-note="42" data-step="4" aria-label="Hi-hat, step 5" aria-pressed="false">5</button>
+                <button type="button" data-note="42" data-step="5" aria-label="Hi-hat, step 6" aria-pressed="false">6</button>
+                <button type="button" data-note="42" data-step="6" aria-label="Hi-hat, step 7" aria-pressed="false">7</button>
+                <button type="button" data-note="42" data-step="7" aria-label="Hi-hat, step 8" aria-pressed="false">8</button>
+              </div>
+              <div class="beat">
+                <button type="button" data-note="42" data-step="8" aria-label="Hi-hat, step 9" aria-pressed="false">9</button>
+                <button type="button" data-note="42" data-step="9" aria-label="Hi-hat, step 10" aria-pressed="false">10</button>
+                <button type="button" data-note="42" data-step="10" aria-label="Hi-hat, step 11" aria-pressed="false">11</button>
+                <button type="button" data-note="42" data-step="11" aria-label="Hi-hat, step 12" aria-pressed="false">12</button>
+              </div>
+              <div class="beat">
+                <button type="button" data-note="42" data-step="12" aria-label="Hi-hat, step 13" aria-pressed="false">13</button>
+                <button type="button" data-note="42" data-step="13" aria-label="Hi-hat, step 14" aria-pressed="false">14</button>
+                <button type="button" data-note="42" data-step="14" aria-label="Hi-hat, step 15" aria-pressed="false">15</button>
+                <button type="button" data-note="42" data-step="15" aria-label="Hi-hat, step 16" aria-pressed="false">16</button>
+              </div>
+            </div>
+          </div>
+        </section>
+        <ol id="results" aria-label="Matching MIDI bars"></ol>
+      </div>
+      <footer>
+        MIDI excerpts from the <a href="https://magenta.withgoogle.com/datasets/groove">Groove MIDI Dataset</a>
+        by Google LLC · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>
+      </footer>
+    </main>
+  </body>
+</html>
