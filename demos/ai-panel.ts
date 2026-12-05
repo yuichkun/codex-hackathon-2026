@@ -17,7 +17,16 @@ const connection = document.querySelector<HTMLSelectElement>('#connection')!;
 const replay = document.querySelector<HTMLButtonElement>('#replay')!;
 
 const history = ref<AiInputEvent[]>([]);
-const status = ref<AiStatus | null>({ state: 'ready' });
+// Ready, with a choice of models as the Mac app reports it.
+const ready = (model = 'gpt-6.2-sol'): AiStatus => ({
+  state: 'ready',
+  model,
+  models: [
+    { id: 'gpt-6.2-sol', name: 'GPT-6.2-Sol' },
+    { id: 'gpt-5.6-luna', name: 'GPT-5.6-Luna' },
+  ],
+});
+const status = ref<AiStatus | null>(ready());
 const items = computed(() => toAiItems(history.value));
 const busy = ref(false);
 let request = 0;
@@ -85,7 +94,7 @@ function restart() {
   stop();
   history.value = [];
   connection.value = 'ready';
-  status.value = { state: 'ready' };
+  status.value = ready();
   send(prompt);
 }
 
@@ -94,7 +103,7 @@ connection.addEventListener('change', () => {
   if (connection.value === 'none') status.value = null;
   else if (connection.value === 'signin') {
     status.value = { state: 'signin', detail: 'Sign in to Codex on this Mac to continue.' };
-  } else status.value = { state: 'ready' };
+  } else status.value = ready();
 });
 replay.addEventListener('click', restart);
 
@@ -107,6 +116,9 @@ createApp({
       onSend: send,
       onSteer: steer,
       onStop: stop,
+      onModel: (id: string) => {
+        status.value = ready(id);
+      },
     }),
 }).mount('#panel');
 
