@@ -2,6 +2,7 @@
 // Only project changes compile a new plan. Transport feedback never triggers a recompile.
 import { computed, ref, shallowRef, triggerRef } from 'vue';
 import { createAiSession } from '../ai/session.ts';
+import { createToolSkills } from '../ai/skills-deps.ts';
 import { demoProject } from '../core/fixtures.ts';
 import type { HistoryStep, Transaction } from '../core/ops.ts';
 import {
@@ -9,7 +10,7 @@ import {
   PPQ,
   type ControlValue,
   type CurvePoint,
-  type Loop,
+  type Project,
   type Session,
 } from '../core/schema.ts';
 import { createStore } from '../core/store.ts';
@@ -102,27 +103,20 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
   });
 
   let engine = host.engine ?? makeFakeEngine();
-  // T-29 supplies the authoring guide and runs skill previews against the library.
-  const skillAuthoringUnavailable = () =>
-    Promise.reject(new Error('Skill authoring is unavailable.'));
   const ai = createAiSession(host.ai, {
     store,
     engine: () => engine,
-    skills: {
-      list: async () =>
-        (await host.skills.list()).map((skill) => skill.name).join('\n') || 'No skills.',
-      guide: skillAuthoringUnavailable,
-      trySkill: skillAuthoringUnavailable,
-    },
+    prepareToListen,
+    skills: createToolSkills(host.skills, store),
   });
   const plugins = createPluginControls(store, () => engine, showError);
   let unsubscribeEngine: (() => void) | undefined;
   let startupTimer: ReturnType<typeof setTimeout> | undefined;
   let errorTimer: ReturnType<typeof setTimeout> | undefined;
   let frame: number | undefined;
+  let sendingPlan: Promise<void> | undefined;
   let version = 0;
-  // MIDI and position events follow the last plan sent, including during a live loop edit.
-  let playbackLoop: Loop | undefined;
+  let sentProject: Project | null = null;
   let disposed = false;
   let projectFolder: string | undefined;
   const pending: EngineCommand[] = [];
@@ -150,36 +144,54 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
     const snapshot = store.project;
     const plan = compilePlan(snapshot, { version: ++version });
     plugins.restoreParamDefaults(plan);
-    try {
-      const audio = plan.tracks.flatMap((track) => track.audio);
-      if (audio.length) {
-        const folder = projectFolder ?? snapshot.name;
-        await Promise.all(
-          audio.map(async (clip) => {
-            clip.file = await host.storage.pathOf(folder, clip.file);
-          }),
-        );
-      }
-      if (disposed || target !== engine || plan.version !== version || snapshot !== store.project)
-        return;
-      target.send({ cmd: 'setPlan', plan });
-      playbackLoop = plan.loop;
-      for (const command of pending.splice(0)) target.send(command);
-    } catch (reason) {
-      showError(reason);
+    const audio = plan.tracks.flatMap((track) => track.audio);
+    if (audio.length) {
+      const folder = projectFolder ?? snapshot.name;
+      await Promise.all(
+        audio.map(async (clip) => {
+          clip.file = await host.storage.pathOf(folder, clip.file);
+        }),
+      );
     }
+    if (disposed || target !== engine || plan.version !== version || snapshot !== store.project)
+      return;
+    target.send({ cmd: 'setPlan', plan });
+    sentProject = snapshot;
+    for (const command of pending.splice(0)) target.send(command);
+  }
+
+  function updatePlan() {
+    sendingPlan = sendPlan();
+    void sendingPlan.catch(showError);
+  }
+
+  // Rendering reads the engine's last plan. Flush edits queued for the next frame
+  // and wait for any audio path lookups before measuring the project.
+  async function prepareToListen() {
+    if (engineKind.value === null) throw new Error('The playback engine is not ready.');
+    while (!disposed) {
+      if (frame !== undefined) {
+        cancelAnimationFrame(frame);
+        frame = undefined;
+        updatePlan();
+      }
+      const current = sendingPlan;
+      await current;
+      if (!disposed && current === sendingPlan && frame === undefined) return;
+    }
+    throw new Error('The project editor is closed.');
   }
 
   function schedulePlan() {
     if (engineKind.value === null || frame !== undefined) return;
     frame = requestAnimationFrame(() => {
       frame = undefined;
-      void sendPlan();
+      updatePlan();
     });
   }
 
   function send(command: EngineCommand) {
-    if (playbackLoop) engine.send(command);
+    if (sentProject) engine.send(command);
     else pending.push(command);
   }
 
@@ -199,7 +211,7 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
         clearTimeout(startupTimer);
         if (engineKind.value === null) {
           engineKind.value = event.engine;
-          void sendPlan();
+          updatePlan();
         }
       } else if (event.ev === 'error') {
         if (target.kind === 'native' && engineKind.value === null) useFallback();
@@ -222,7 +234,7 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
     // The stand-in is immediately usable, including during the gesture that unlocks audio.
     if (target.kind === 'fake' && engineKind.value === null) {
       engineKind.value = 'fake';
-      void sendPlan();
+      updatePlan();
     }
   }
 
@@ -352,7 +364,7 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
     take = createRecording(
       track,
       playhead,
-      () => playbackLoop ?? store.project.loop,
+      () => sentProject?.loop ?? store.project.loop,
       recordGrid.value,
     );
     store.setSession({ recording: true, armedTrack: track });
@@ -468,7 +480,9 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
     const snapshot = store.project;
     const folder = projectFolder ?? snapshot.name;
     saving = saving
-      .then(async () => host.storage.saveProject(folder, await plugins.capture(snapshot)))
+      .then(async () =>
+        host.storage.saveProject(folder, await plugins.capture(snapshot, sentProject)),
+      )
       .catch(showError);
     return saving;
   }

@@ -2,12 +2,15 @@
 // after a piano-roll gesture and the transition away from an unresponsive native engine.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { demoProject } from '../core/fixtures.ts';
+import { PPQ } from '../core/schema.ts';
 import {
   ENGINE_PROTOCOL,
   type EngineCommand,
   type EngineConnection,
   type EngineEvent,
+  type Plan,
 } from '../engine/protocol.ts';
+import type { HostAi } from '../host/api.ts';
 import { createBrowserHost } from '../host/browser.ts';
 import { createAppState } from './app-state.ts';
 
@@ -67,6 +70,28 @@ async function recordNewTake() {
   return { app, selection, take };
 }
 
+function listeningEditor(host = createBrowserHost()) {
+  const serveTools = vi.fn<HostAi['serveTools']>();
+  const ai: HostAi = {
+    serveTools,
+    status: async () => ({ state: 'ready' }),
+    onStatus: () => () => {},
+    onEvent: () => () => {},
+    send: vi.fn(),
+    steer: vi.fn(),
+    stop: vi.fn(),
+  };
+  const engine = recordingEngine('fake');
+  let planAtRender: Plan | undefined;
+  const request = vi.spyOn(engine.connection, 'request').mockImplementation(async (command) => {
+    planAtRender = engine.plans().at(-1);
+    return { ev: 'rendered', re: command.id, file: '', peakDb: -22, rmsDb: -30, seconds: 1.2 };
+  });
+  const app = createAppState({ ...host, ai }, () => engine.connection);
+  const [run] = serveTools.mock.calls[0]!;
+  return { app, run, request, renderedPlan: () => planAtRender };
+}
+
 beforeEach(() => {
   vi.useFakeTimers();
   vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) =>
@@ -117,6 +142,80 @@ describe('app-state', () => {
     await vi.advanceTimersByTimeAsync(16);
     expect(engine.plans().at(-1)!.tracks).toEqual(edited.tracks);
     app.dispose();
+  });
+
+  it('renders a freshly added AI note when listen follows apply_ops in the same frame', async () => {
+    const { app, run, request, renderedPlan } = listeningEditor();
+    try {
+      await app.loaded;
+      const edit = await run({
+        name: 'apply_ops',
+        agent: 'codex',
+        input: {
+          label: 'Add bass',
+          ops: [
+            { op: 'addTrack', name: 'Bass' },
+            {
+              op: 'addNoteRegion',
+              track: 't3',
+              start: 0,
+              length: 2,
+              notes: [{ pitch: 'C2', start: 0, length: 1 }],
+            },
+          ],
+        },
+      });
+      expect(edit.ok).toBe(true);
+      const listen = await run({
+        name: 'listen',
+        agent: 'codex',
+        input: { start: 0, length: 2, tracks: ['t3'] },
+      });
+      expect(listen.ok).toBe(true);
+      expect(request).toHaveBeenCalledWith(
+        expect.objectContaining({ cmd: 'render', tracks: ['t3'] }),
+      );
+      expect(renderedPlan()?.tracks.find((track) => track.id === 't3')?.notes).toMatchObject([
+        { start: 0, length: PPQ, pitch: 36 },
+      ]);
+    } finally {
+      app.dispose();
+    }
+  });
+
+  it('waits for an in-flight audio path lookup before rendering the new clip', async () => {
+    const host = createBrowserHost();
+    let resolvePath!: (file: string) => void;
+    const pendingPath = new Promise<string>((resolve) => {
+      resolvePath = resolve;
+    });
+    const pathOf = vi.spyOn(host.storage, 'pathOf').mockReturnValue(pendingPath);
+    const { app, run, request, renderedPlan } = listeningEditor(host);
+    try {
+      await app.loaded;
+      const file = 'audio/bass.wav';
+      const edit = await run({
+        name: 'apply_ops',
+        agent: 'codex',
+        input: {
+          label: 'Add audio',
+          ops: [{ op: 'addAudioRegion', track: 't1', start: 0, audio: { file, durationSec: 1 } }],
+        },
+      });
+      expect(edit.ok).toBe(true);
+      await vi.advanceTimersByTimeAsync(16);
+      expect(pathOf).toHaveBeenCalledWith(app.project.value.name, file);
+      const listening = run({ name: 'listen', agent: 'codex', input: { start: 0, length: 2 } });
+      await Promise.resolve();
+      expect(request).not.toHaveBeenCalled();
+
+      const absolutePath = '/library/bass.wav';
+      resolvePath(absolutePath);
+      expect((await listening).ok).toBe(true);
+      expect(renderedPlan()?.tracks[0]?.audio).toMatchObject([{ file: absolutePath }]);
+    } finally {
+      app.dispose();
+    }
   });
 
   it('keeps a ready native engine and relays its position without recompiling', async () => {

@@ -136,6 +136,56 @@ describe('plugin controls', () => {
     expect(store.history.at(-1)?.author).toEqual({ kind: 'engine' });
   });
 
+  it.each([false, true])(
+    'reopens the native editor value when Save precedes its notification (state already saved: %s)',
+    async (stateAlreadySaved) => {
+      const { controls, request, store } = setup();
+      controls.insert('t1', piano);
+      const slot = store.project.tracks[0]!.instrument!.id;
+      controls.setParam('t1', slot, tone.id, 0.4);
+      const state = 'MC44'; // Fake plugin state for tone = 0.8.
+      if (stateAlreadySaved) {
+        store.commit({
+          author: { kind: 'engine' },
+          ops: [{ op: 'setPlugin', track: 't1', slot, state }],
+        });
+      }
+      // The editor moved, but paramChanged has not arrived at the project yet.
+      request.mockImplementation(async (command) => {
+        if (command.cmd === 'getState') return { ev: 'state', re: command.id, slot, state };
+        if (command.cmd === 'getParams')
+          return { ev: 'params', re: command.id, slot, params: [{ ...tone, value: 0.8 }] };
+        throw new Error('Unexpected engine request');
+      });
+
+      const saved = await controls.capture(store.project);
+      const reopened = createStore(saved);
+      const instrument = compilePlan(reopened.project, { version: 1 }).tracks[0]!.instrument!;
+      expect(instrument.state).toBe(state);
+      expect(instrument.params.tone).toBe(0.8);
+    },
+  );
+
+  it('keeps a slider edit that has not reached the native engine when Save starts', async () => {
+    const { controls, request, store } = setup();
+    controls.insert('t1', piano);
+    const slot = store.project.tracks[0]!.instrument!.id;
+    controls.setParam('t1', slot, tone.id, 0.4);
+    const sentProject = store.project;
+    controls.setParam('t1', slot, tone.id, 0.6);
+    request.mockImplementation(async (command) => {
+      if (command.cmd === 'getState') return { ev: 'state', re: command.id, slot, state: 'MC40' };
+      if (command.cmd === 'getParams')
+        return { ev: 'params', re: command.id, slot, params: [tone] };
+      throw new Error('Unexpected engine request');
+    });
+
+    const saved = await controls.capture(store.project, sentProject);
+    const reopened = createStore(saved);
+    const instrument = compilePlan(reopened.project, { version: 1 }).tracks[0]!.instrument!;
+    expect(instrument.params.tone).toBe(0.6);
+  });
+
   it('saves the requested snapshot while a later edit removes its slot', async () => {
     const { controls, request, store } = setup();
     controls.insert('t1', piano);

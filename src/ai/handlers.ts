@@ -22,6 +22,7 @@ export interface ToolSkills {
 export interface ToolDependencies {
   store: Store;
   engine: () => EngineConnection;
+  prepareToListen?: () => Promise<void>;
   skills: ToolSkills;
 }
 
@@ -210,6 +211,7 @@ export function createToolHandlers(deps: ToolDependencies): RunTool {
           const start = time(input.start, 'start');
           const length = time(input.length, 'length', true);
           const tracks = 'tracks' in input ? ids(input.tracks, 'tracks') : undefined;
+          if (deps.prepareToListen) await deps.prepareToListen();
           const tempoBpm = store.project.tempoBpm;
           const result = await engine().request<Reply<'rendered'>>({
             cmd: 'render',

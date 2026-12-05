@@ -2,6 +2,7 @@
 // Undo and redo already carry their generated notes in the store's snapshots.
 import type { Store } from '../core/ops.ts';
 import type { NoteRegion, Project, Region, RegionId } from '../core/schema.ts';
+import { surroundingNotes } from '../core/surroundings.ts';
 import type { BuiltSkill, HostSkills } from '../host/api.ts';
 import { buildSkillInput } from './input.ts';
 import type { SkillRuntime } from './runtime.ts';
@@ -54,7 +55,7 @@ export function attachSkills(
   const catalog = new Map<string, SkillDescription>();
   const regions = new Map<RegionId, SkillRegionStatus>();
   const inputs = new Map<RegionId, unknown[]>();
-  const unfinished = new WeakMap<NoteRegion, unknown[]>();
+  const renderedInputs = new WeakMap<NoteRegion['notes'], unknown[]>();
   // A failed run writes no derived notes, so its reason lives outside the store snapshots.
   const failures = new WeakMap<
     NoteRegion['source'],
@@ -63,6 +64,10 @@ export function attachSkills(
   const listeners = new Set<() => void>();
   let disposed = false;
   let listed = false;
+  // A derived commit notifies the store synchronously. Carry its path across worker runs
+  // so overlapping skills can hear each other without feeding their output back forever.
+  let generatingPath: ReadonlySet<RegionId> = new Set();
+  let editVersion = 0;
 
   function notify() {
     for (const listener of listeners) listener();
@@ -74,9 +79,10 @@ export function attachSkills(
     name: string,
     description: SkillDescription,
     dependencies: unknown[],
+    path: ReadonlySet<RegionId>,
   ) {
     const id = region.id;
-    unfinished.set(region, dependencies);
+    const startedAt = editVersion;
     const saved = failures.get(region.source);
     if (saved) {
       failures.set(
@@ -88,14 +94,31 @@ export function attachSkills(
       const data = buildSkillInput(project, id, description.controls);
       const output = await runtime.run(name, data);
       if (inputs.get(id) !== dependencies) return;
-      const result = store.commit({
-        ops: [
-          { op: 'replaceNotes', region: id, notes: output.notes, controllers: output.controllers },
-        ],
-        author: { kind: 'skill', region: id },
-        derived: true,
-      });
-      if (!result.ok) throw new Error(result.error.message);
+      const previousPath = generatingPath;
+      // A newer independent edit can revisit an ancestor while this worker is running.
+      generatingPath = new Set(startedAt === editVersion ? path : []).add(id);
+      try {
+        const result = store.commit({
+          ops: [
+            {
+              op: 'replaceNotes',
+              region: id,
+              notes: output.notes,
+              controllers: output.controllers,
+            },
+          ],
+          author: { kind: 'skill', region: id },
+          derived: true,
+        });
+        if (!result.ok) throw new Error(result.error.message);
+        // History shares these immutable notes across snapshots that kept the same output.
+        const written = result.project.tracks
+          .find((track) => track.id === data.context.track.id)
+          ?.regions.find((item) => item.id === id);
+        if (written?.kind === 'notes') renderedInputs.set(written.notes, dependencies);
+      } finally {
+        generatingPath = previousPath;
+      }
       if (inputs.get(id) !== dependencies) return;
       regions.set(id, { note: output.note });
     } catch (reason) {
@@ -105,11 +128,11 @@ export function attachSkills(
       failures.set(region.source, [...previous, { dependencies, reason: error }]);
       regions.set(id, { error });
     }
-    unfinished.delete(region);
     notify();
   }
 
   function refresh(restoring = false) {
+    if (generatingPath.size === 0) editVersion++;
     const project = store.project;
     const byId = new Map(project.tracks.flatMap((t) => t.regions.map((r) => [r.id, r] as const)));
     let changed = false;
@@ -141,6 +164,7 @@ export function attachSkills(
           track.name,
           track.instrument?.plugin.name,
           circular,
+          JSON.stringify(surroundingNotes(project, track.id, region)),
         ];
         for (const material of source.material) {
           const phrase = byId.get(material);
@@ -148,6 +172,7 @@ export function attachSkills(
         }
         if (sameInputs(inputs.get(id), dependencies)) continue;
         inputs.set(id, dependencies);
+        if (generatingPath.has(id)) continue;
         changed = true;
         const restoredError = restoring
           ? failures.get(source)?.find((entry) => sameInputs(entry.dependencies, dependencies))
@@ -163,9 +188,16 @@ export function attachSkills(
         if (
           error === undefined &&
           build?.description &&
-          (!restoring || sameInputs(unfinished.get(region), dependencies))
+          (!restoring || !sameInputs(renderedInputs.get(region.notes), dependencies))
         ) {
-          void generate(project, region, source.skill, build.description, dependencies);
+          void generate(
+            project,
+            region,
+            source.skill,
+            build.description,
+            dependencies,
+            generatingPath,
+          );
         }
       }
     }
