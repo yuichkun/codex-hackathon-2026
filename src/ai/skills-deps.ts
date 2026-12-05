@@ -5,7 +5,7 @@ import type { Store } from '../core/ops.ts';
 import { pitchName, ticksToQuarters } from '../core/time.ts';
 import type { BuiltSkill, HostSkills } from '../host/api.ts';
 import { buildSkillInput } from '../skills/input.ts';
-import type { Controls, SkillOutput } from '../skills/kit.ts';
+import type { SkillOutput } from '../skills/kit.ts';
 import { createSkillRuntime, type SkillRuntime } from '../skills/runtime.ts';
 import type { SkillDescription } from '../skills/worker.ts';
 import type { ToolSkills } from './handlers.ts';
@@ -14,7 +14,7 @@ import { skillGuide } from './skill-guide.ts';
 type Editor = Pick<Store, 'project' | 'session'>;
 type Trial = Parameters<ToolSkills['trySkill']>[0];
 
-function previewInput(editor: Editor, trial: Trial, controls: Controls) {
+function placePreview(editor: Editor, trial: Trial) {
   let { project } = editor;
   const { session } = editor;
   const author = { kind: 'ai', agent: 'preview' } as const;
@@ -53,7 +53,7 @@ function previewInput(editor: Editor, trial: Trial, controls: Controls) {
     ],
   });
   if (!placed.ok) throw new Error(placed.error.message);
-  return buildSkillInput(placed.project, placed.created[0]!, controls);
+  return { project: placed.project, region: placed.created[0]! };
 }
 
 function summarize({ notes, note }: SkillOutput): string {
@@ -121,9 +121,19 @@ export function createToolSkills(host: HostSkills, editor: Editor): ToolSkills {
       try {
         const built = (await host.list()).find(({ name }) => name === trial.skill);
         if (!built) throw new Error(`Unknown skill: ${trial.skill}. Check the skill folder name.`);
-        const text = await withBuild(built, async (runtime, { controls }) =>
-          summarize(await runtime.run(built.name, previewInput(editor, trial, controls))),
-        );
+        const text = await withBuild(built, async (runtime, { controls }) => {
+          const { project, region } = placePreview(editor, trial);
+          const output = await runtime.run(built.name, buildSkillInput(project, region, controls));
+          const written = apply(project, {
+            author: { kind: 'skill', region },
+            derived: true,
+            ops: [
+              { op: 'replaceNotes', region, notes: output.notes, controllers: output.controllers },
+            ],
+          });
+          if (!written.ok) throw new Error(written.error.message);
+          return summarize(output);
+        });
         return { ok: true, text };
       } catch (reason) {
         return { ok: false, text: errorText(reason) };
