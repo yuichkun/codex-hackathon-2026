@@ -264,12 +264,7 @@ public:
             Logger::writeToLog ("audio device: " + error);
         devices.addAudioCallback (this);
 
-        for (const auto& device : MidiInput::getAvailableDevices())
-            if (auto input = MidiInput::openDevice (device.identifier, this))
-            {
-                input->start();
-                midiInputs.push_back (std::move (input));
-            }
+        openMidiInputs();
 
         startThread();
         startTimerHz (30);
@@ -620,6 +615,36 @@ public:
     //==============================================================================
     // The keyboard
 
+    /** Opens every MIDI input that is connected now. Called again every two seconds, so a keyboard plugged in later works. */
+    void openMidiInputs()
+    {
+        const auto available = MidiInput::getAvailableDevices();
+
+        for (int i = (int) midiInputs.size(); --i >= 0;)
+        {
+            const auto identifier = midiInputs[(size_t) i]->getIdentifier();
+            bool present = false;
+            for (const auto& device : available)
+                present = present || device.identifier == identifier;
+            if (! present)
+                midiInputs.erase (midiInputs.begin() + i);
+        }
+
+        for (const auto& device : available)
+        {
+            bool open = false;
+            for (const auto& input : midiInputs)
+                open = open || input->getIdentifier() == device.identifier;
+
+            if (! open)
+                if (auto input = MidiInput::openDevice (device.identifier, this))
+                {
+                    input->start();
+                    midiInputs.push_back (std::move (input));
+                }
+        }
+    }
+
     void handleIncomingMidiMessage (MidiInput*, const MidiMessage& message) override
     {
         std::shared_ptr<TrackState> state;
@@ -769,7 +794,10 @@ public:
         if (playing.load())
             sendPosition();
 
-        if (++ticks % 2 == 0)
+        if (++ticks % 60 == 0)
+            openMidiInputs();
+
+        if (ticks % 2 == 0)
         {
             std::shared_ptr<Plan> current;
             {
