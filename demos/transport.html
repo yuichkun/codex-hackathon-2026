@@ -1,0 +1,65 @@
+<!doctype html>
+<!-- Standalone transport demo. The log shows the component's emitted events and payloads. -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Transport demo</title>
+    <style>
+      .demo {
+        max-width: 1280px;
+        margin: 0 auto;
+        padding: clamp(16px, 4vw, 56px);
+      }
+      .demo > h1 {
+        margin: 0 0 24px;
+        font-size: clamp(28px, 4vw, 44px);
+        font-weight: 600;
+        letter-spacing: -0.05em;
+      }
+      .event-log {
+        margin-top: 40px;
+        padding-top: 16px;
+        border-top: 1px solid var(--line);
+      }
+      .event-log h2 {
+        font-size: 16px;
+        margin: 0 0 16px;
+      }
+      #events {
+        padding: 0;
+        list-style: none;
+        user-select: text;
+      }
+      #events li {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        gap: 8px 24px;
+        padding-block: 9px;
+        border-bottom: 1px solid var(--line);
+      }
+      #events strong {
+        min-width: 104px;
+        font: 600 13px var(--mono);
+      }
+      #events code {
+        font-family: var(--mono);
+        overflow-wrap: anywhere;
+        min-width: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="demo">
+      <h1>Transport demo</h1>
+      <div id="transport"></div>
+      <section class="event-log" aria-labelledby="log-title">
+        <h2 id="log-title">Event log</h2>
+        <p id="empty-log">Use a transport control to see its event here.</p>
+        <ul id="events" aria-live="polite"></ul>
+      </section>
+    </main>
+    <script type="module" src="./transport.ts"></script>
+  </body>
+</html>
