@@ -56,8 +56,18 @@ const widthPercent = (ticks: number) =>
   `${(ticks / (props.timeRange.end - props.timeRange.start)) * 100}%`;
 const percent = (tick: number) => widthPercent(tick - props.timeRange.start);
 const top = (pitch: number) => (127 - pitch) * rowHeight;
+let pendingCenter: ResizeObserver | undefined;
 function centerPitch() {
-  if (!viewport.value) return;
+  const el = viewport.value;
+  if (!el) return;
+  // A score-part change can mount this grid while the piano roll is hidden.
+  if (el.clientHeight === 0) {
+    pendingCenter ??= new ResizeObserver(centerPitch);
+    pendingCenter.observe(el);
+    return;
+  }
+  pendingCenter?.disconnect();
+  pendingCenter = undefined;
   const notes = props.region.notes;
   let low = 127;
   let high = 0;
@@ -66,7 +76,7 @@ function centerPitch() {
     high = Math.max(high, note.pitch);
   }
   const center = notes.length ? (low + high) / 2 : 60;
-  viewport.value.scrollTop = top(center) + rowHeight / 2 - viewport.value.clientHeight / 2;
+  el.scrollTop = top(center) + rowHeight / 2 - el.clientHeight / 2;
 }
 
 interface Point {
@@ -312,6 +322,7 @@ watch(
 );
 watch(() => props.mode, reset);
 onBeforeUnmount(() => {
+  pendingCenter?.disconnect();
   reset();
   window.removeEventListener('blur', reset);
 });
