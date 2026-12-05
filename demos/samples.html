@@ -1,0 +1,36 @@
+<!doctype html>
+<!-- Standalone catalog backed by three short, synthesized sounds. -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sample library</title>
+    <style>
+      body {
+        background: var(--panel);
+      }
+      main {
+        width: min(100%, 980px);
+        margin: 0 auto;
+        padding: clamp(16px, 4vw, 48px);
+      }
+      .placement {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 12px;
+        margin: 12px 0;
+      }
+      .placement p {
+        margin: 0;
+      }
+      [role='alert'] {
+        color: var(--warning);
+      }
+    </style>
+  </head>
+  <body>
+    <main id="samples"></main>
+    <script type="module" src="./samples.ts"></script>
+  </body>
+</html>

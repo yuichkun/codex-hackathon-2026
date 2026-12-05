@@ -9,6 +9,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { register as registerAi } from './ai-bridge.ts';
 import { register as registerEngine } from './engine-process.ts';
+import { register as registerSamples } from './samples.ts';
 import { register as registerSkills } from './skills-build.ts';
 import { register as registerStorage } from './storage.ts';
 import { register as registerVoice } from './voice.ts';
@@ -46,6 +47,7 @@ async function open(): Promise<void> {
 void app.whenReady().then(async () => {
   registerEngine(context);
   registerStorage(context);
+  app.once('will-quit', registerSamples(context));
   registerSkills(context);
   registerAi(context);
   registerVoice(context);

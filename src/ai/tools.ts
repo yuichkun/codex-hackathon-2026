@@ -142,6 +142,34 @@ export const TOOLS: ToolSpec[] = [
     ),
   },
   {
+    name: 'search_samples',
+    description:
+      'Search the sample library by words, exact BPM, musical key, or kind. Returns catalog IDs and metadata, including length in quarter notes at the current project tempo. Use an ID with place_sample.',
+    input: obj({
+      query: { type: 'string' },
+      bpm: { type: 'number', exclusiveMinimum: 0 },
+      key: { type: 'string' },
+      kind: { type: 'string' },
+    }),
+  },
+  {
+    name: 'place_sample',
+    description:
+      'Place a catalog sample on an existing track as one undoable audio region. Use the ID from search_samples and the track ID from get_project.',
+    input: obj(
+      {
+        id: { type: 'string' },
+        track: { type: 'string' },
+        start: {
+          type: 'number',
+          minimum: 0,
+          description: 'Quarter notes from the start of the piece.',
+        },
+      },
+      ['id', 'track', 'start'],
+    ),
+  },
+  {
     name: 'list_skills',
     description:
       'The skills in the library: reusable musical ideas the person and you have made. For each: its name, what the idea is, and its controls (kind, range, default, what each decides). Prefer placing or adjusting a skill to writing notes one by one when a skill holds the idea.',
@@ -178,6 +206,8 @@ export type ToolName =
   | 'list_plugins'
   | 'get_plugin_params'
   | 'listen'
+  | 'search_samples'
+  | 'place_sample'
   | 'list_skills'
   | 'skill_guide'
   | 'try_skill';

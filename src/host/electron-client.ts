@@ -20,6 +20,7 @@ import {
   type HostAi,
   type HostApi,
   type HostBridge,
+  type HostSamples,
   type HostSkills,
   type HostStorage,
   type HostVoice,
@@ -132,6 +133,12 @@ export function createElectronHost(bridge: HostBridge): HostApi {
       token: () => bridge.invoke(CHANNELS.voice, 'token') as Promise<string>,
     },
     engine: engine(bridge),
+    samples: {
+      list: () => bridge.invoke(CHANNELS.samples, 'list') as ReturnType<HostSamples['list']>,
+      bytes: (id) =>
+        bridge.invoke(CHANNELS.samples, 'bytes', id) as ReturnType<HostSamples['bytes']>,
+      onChange: (listener) => bridge.on(CHANNELS.samplesChanged, listener),
+    },
     storage: storage(bridge),
     skills: skills(bridge),
     ai: ai(bridge),

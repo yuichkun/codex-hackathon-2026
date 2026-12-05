@@ -1,5 +1,7 @@
 // Runs the AI's tools against the same project, session and engine as the musician.
 // The skill library supplies descriptions and previews; handlers never run skill code.
+import type { SampleActions } from '../app/views/samples/place.ts';
+import { searchSamples } from '../app/views/samples/search.ts';
 import type { Op, Store } from '../core/ops.ts';
 import type { ControlValue, Session } from '../core/schema.ts';
 import { quartersToTicks } from '../core/time.ts';
@@ -24,6 +26,7 @@ export interface ToolDependencies {
   engine: () => EngineConnection;
   prepareToListen?: () => Promise<void>;
   skills: ToolSkills;
+  samples?: SampleActions;
 }
 
 type Input = Record<string, unknown>;
@@ -225,6 +228,40 @@ export function createToolHandlers(deps: ToolDependencies): RunTool {
           return success(
             `peak ${result.peakDb.toFixed(1)} dB, ${result.peakDb >= 0 ? 'clipping' : 'no clipping'}, average ${result.rmsDb.toFixed(1)} dB, measured length ${audioQuarters(result.seconds, tempoBpm)} quarter notes.`,
           );
+        }
+        case 'search_samples': {
+          if (!deps.samples) return failure('The sample library is unavailable.');
+          const bpm = 'bpm' in input ? numberField(input.bpm, 'bpm') : undefined;
+          if (bpm !== undefined && bpm <= 0) return failure('bpm must be positive.');
+          const matches = searchSamples(await deps.samples.list(), {
+            bpm,
+            ...('query' in input && { query: stringField(input.query, 'query') }),
+            ...('key' in input && { key: stringField(input.key, 'key') }),
+            ...('kind' in input && { kind: stringField(input.kind, 'kind') }),
+          });
+          return success(
+            JSON.stringify(
+              matches.map(({ id, name, seconds, bpm, key, kind, tags }) => ({
+                id,
+                name,
+                length: audioQuarters(seconds, store.project.tempoBpm),
+                bpm,
+                key,
+                kind,
+                tags,
+              })),
+            ),
+          );
+        }
+        case 'place_sample': {
+          if (!deps.samples) return failure('The sample library is unavailable.');
+          const region = await deps.samples.place(
+            stringField(input.id, 'id'),
+            stringField(input.track, 'track'),
+            time(input.start, 'start'),
+            { kind: 'ai', agent },
+          );
+          return success(`Placed sample in region ${region}.`);
         }
         case 'list_skills':
           return success(await skills.list());

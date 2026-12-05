@@ -14,6 +14,7 @@ export interface HostApi {
   readonly kind: 'electron' | 'browser';
   /** The native engine, or null when this host has none: the page then uses the stand-in engine. */
   readonly engine: EngineConnection | null;
+  readonly samples: HostSamples | null;
   readonly storage: HostStorage;
   readonly skills: HostSkills;
   /** null when this host has no AI. */
@@ -26,6 +27,25 @@ export interface HostVoice {
   status(): Promise<{ state: 'off' | 'ready'; detail?: string }>;
   /** Mints a fresh, short-lived client secret after the person starts voice input. */
   token(): Promise<string>;
+}
+
+/** An entry in the approved library. The path is relative to samples/ and only for display. */
+export interface SampleInfo {
+  id: string;
+  name: string;
+  path: string;
+  seconds: number;
+  bpm?: number;
+  key?: string;
+  kind?: string;
+  tags: string[];
+}
+
+export interface HostSamples {
+  list(): Promise<SampleInfo[]>;
+  /** Read an audio entry previously returned by list(), using its opaque identifier. */
+  bytes(id: string): Promise<Uint8Array>;
+  onChange(listener: () => void): () => void;
 }
 
 /** Projects are folders in the library: <library>/projects/<name>/project.json and its audio/. */
@@ -117,6 +137,9 @@ export interface HostBridge {
 export const CHANNELS = {
   /** page → host, invoke(method): 'status' or 'token' for voice input. */
   voice: 'voice',
+  /** page → host: list() or bytes(id); host → page: the catalogue has changed. */
+  samples: 'samples',
+  samplesChanged: 'samples:changed',
   /** page → host, send: one EngineCommand. */
   engineCommand: 'engine:command',
   /** host → page: one EngineEvent. */
