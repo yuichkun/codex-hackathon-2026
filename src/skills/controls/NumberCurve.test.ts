@@ -1,11 +1,34 @@
 // Exercise the value, time, and ordering rules shared by the curve editor's input methods.
-import { describe, expect, it } from 'vite-plus/test';
+import { describe, expect, it, vi } from 'vite-plus/test';
+import { h } from 'vue';
+import { renderToString } from 'vue/server-renderer';
 import { number } from '../kit.ts';
-import { boundPoint, midpoint, orderedPoints, replacePoint } from './NumberCurve.vue';
+import NumberCurve, { boundPoint, midpoint, orderedPoints, replacePoint } from './NumberCurve.vue';
 
 const control = number({ label: 'Offset', min: -1, max: 1, step: 0.1, default: 0.3 });
 
 describe('number automation points', () => {
+  it.each([
+    { saved: [8, 8], displayed: [4, 4], tops: [0, 0] },
+    { saved: [-1, 2.5], displayed: [1, 2.5], tops: [100, 50] },
+  ])(
+    'shows saved values $saved inside the current range without writing them back',
+    async ({ saved, displayed, tops }) => {
+      const points = saved.map((value, at) => ({ at, value }));
+      const onChange = vi.fn();
+      const density = number({ label: 'Density', min: 1, max: 4, step: 1, default: 2 });
+      const html = await renderToString(h(NumberCurve, { control: density, points, onChange }));
+      const handles = html.match(/<button\b[^>]*data-index="\d+"[^>]*>/g) ?? [];
+      expect(handles).toHaveLength(2);
+      for (const [index, handle] of handles.entries()) {
+        expect(handle).toContain(`top:${tops[index]}%`);
+        expect(handle).toContain(`value ${displayed[index]}"`);
+      }
+      expect(onChange).not.toHaveBeenCalled();
+      expect(points.map((point) => point.value)).toEqual(saved);
+    },
+  );
+
   it('clamps both axes and snaps values to steps relative to the minimum', () => {
     expect(boundPoint(control, -0.2, 3)).toEqual({ at: 0, value: 1 });
     expect(boundPoint(control, 1.1, -2)).toEqual({ at: 1, value: -1 });

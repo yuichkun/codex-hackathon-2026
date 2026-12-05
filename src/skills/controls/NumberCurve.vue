@@ -90,7 +90,14 @@ const drag = ref<{
   origin: CurvePoint;
   preview: CurvePoint;
 }>();
-const sourcePoints = computed(() => orderedPoints(props.points));
+const sourcePoints = computed(() => {
+  const { min, max } = props.control;
+  // A skill can change its range while a region still holds the original curve.
+  return orderedPoints(props.points).map((point) => ({
+    ...point,
+    value: Math.max(min, Math.min(max, point.value)),
+  }));
+});
 const points = computed(() => {
   const result = [...sourcePoints.value];
   if (drag.value) result[drag.value.index] = drag.value.preview;
@@ -107,13 +114,10 @@ const line = computed(() => {
     .join(' ');
 });
 
-watch(
-  () => props.points,
-  () => {
-    drag.value = undefined;
-    selected.value = Math.min(selected.value, Math.max(0, sourcePoints.value.length - 1));
-  },
-);
+watch(sourcePoints, (source) => {
+  drag.value = undefined;
+  selected.value = Math.min(selected.value, Math.max(0, source.length - 1));
+});
 
 function height(value: number) {
   const { min, max } = props.control;
