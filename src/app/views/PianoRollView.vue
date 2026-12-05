@@ -1,9 +1,10 @@
 <!-- Edits one note region through transactions. Selection belongs to the shared session. -->
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, shallowRef } from 'vue';
 import type { Transaction } from '../../core/ops.ts';
 import { PPQ, type Project, type NoteRegion, type Session } from '../../core/schema.ts';
 import { formatPosition, pitchName, ticksToQuarters } from '../../core/time.ts';
+import { pianoRollRange, type TimeRange } from './pianoroll/timeRange.ts';
 import NoteGrid from './pianoroll/NoteGrid.vue';
 import VelocityLane from './pianoroll/VelocityLane.vue';
 
@@ -17,6 +18,12 @@ const emit = defineEmits<{
 const tool = ref<'draw' | 'select'>('draw');
 const mode = ref<'written' | 'played'>('played');
 const snap = ref(PPQ / 4);
+// A changing performance offset must not rescale the ruler under a held pointer.
+const heldRange = shallowRef<TimeRange>();
+const timeRange = computed(() => heldRange.value ?? pianoRollRange(props.region, mode.value));
+function setGridDragging(dragging: boolean) {
+  heldRange.value = dragging ? timeRange.value : undefined;
+}
 const selected = computed(() =>
   props.region.notes.filter((n) => props.session.selection.notes.includes(n.id)),
 );
@@ -130,24 +137,27 @@ function detach() {
       </div>
     </div>
     <div class="scroll">
-      <div :style="{ minWidth: 64 + ticksToQuarters(region.length) * 46 + 'px' }">
+      <div :style="{ minWidth: 64 + ticksToQuarters(timeRange.end - timeRange.start) * 46 + 'px' }">
         <NoteGrid
           :key="region.id"
           :region="region"
           :selection="session.selection.notes"
           :mode="mode"
+          :time-range="timeRange"
           :meter="project.meter"
           :snap="snap"
           :tool="readOnly ? 'select' : tool"
           @transaction="edit"
           @select="select"
           @audition="emit('audition', $event)"
+          @dragging="setGridDragging"
         />
         <VelocityLane
           :key="region.id + '-velocity'"
           :region="region"
           :selection="session.selection.notes"
           :mode="mode"
+          :time-range="timeRange"
           @transaction="edit"
           @select="select"
         />

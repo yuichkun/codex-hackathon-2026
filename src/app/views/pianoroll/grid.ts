@@ -13,8 +13,8 @@ function clamp(value: number, min: number, max: number) {
   return Math.max(min, Math.min(value, max));
 }
 
-function snappedDelta(origin: number, ticks: number, step: number) {
-  return ticks === 0 ? 0 : Math.round((origin + ticks) / step) * step - origin;
+function snappedDelta(songTick: number, ticks: number, step: number) {
+  return ticks === 0 ? 0 : Math.round((songTick + ticks) / step) * step - songTick;
 }
 
 export function movePatches(
@@ -24,8 +24,9 @@ export function movePatches(
   pitches: number,
   step: number,
   regionLength: number,
+  regionStart: number,
 ): NotePatch[] {
-  let shift = snappedDelta(anchor.start, ticks, step);
+  let shift = snappedDelta(regionStart + anchor.start, ticks, step);
   let transpose = Math.round(pitches);
   for (const note of notes) {
     shift = clamp(shift, -note.start, regionLength - note.start - note.length);
@@ -45,8 +46,9 @@ export function resizePatches(
   ticks: number,
   step: number,
   regionLength: number,
+  regionStart: number,
 ): NotePatch[] {
-  let delta = snappedDelta(anchor.start + anchor.length, ticks, step);
+  let delta = snappedDelta(regionStart + anchor.start + anchor.length, ticks, step);
   for (const note of notes) {
     const shortest = Math.max(1, 1 - note.lengthOffset);
     delta = clamp(delta, shortest - note.length, regionLength - note.start - note.length);
@@ -60,10 +62,17 @@ export function newNote(
   toTick: number,
   step: number,
   regionLength: number,
+  regionStart: number,
 ): NewNote {
-  const cell = Math.floor(clamp(fromTick, 0, regionLength - 1) / step) * step;
-  const target = clamp(Math.round(toTick / step) * step, 0, regionLength);
-  const start = Math.min(cell, target);
+  // Find the whole song-grid cell first; a region may expose only its first or last few ticks.
+  const at = regionStart + clamp(fromTick, 0, regionLength - 1);
+  const cell = Math.floor(at / step) * step - regionStart;
+  const target = clamp(
+    Math.round((regionStart + toTick) / step) * step - regionStart,
+    0,
+    regionLength,
+  );
+  const start = Math.max(0, Math.min(cell, target));
   const end = target < cell ? cell : Math.min(regionLength, Math.max(cell + step, target));
   return { pitch: clamp(Math.round(pitch), 0, 127), start, length: end - start };
 }

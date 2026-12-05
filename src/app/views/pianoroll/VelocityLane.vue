@@ -5,11 +5,13 @@ import { computed, ref, watch } from 'vue';
 import type { Transaction } from '../../../core/ops.ts';
 import type { Note, NoteRegion } from '../../../core/schema.ts';
 import { pitchName } from '../../../core/time.ts';
+import type { TimeRange } from './timeRange.ts';
 
 const props = defineProps<{
   region: NoteRegion;
   selection: string[];
   mode: 'written' | 'played';
+  timeRange: TimeRange;
 }>();
 const emit = defineEmits<{
   transaction: [tx: Transaction];
@@ -29,12 +31,16 @@ const groups = computed(() => {
   const onsets = new Map<number, Note[]>();
   for (const note of props.region.notes) {
     const start = note.start + (props.mode === 'played' ? note.startOffset : 0);
-    const at = Math.max(0, Math.min(1, start / props.region.length));
-    const group = onsets.get(at);
+    const group = onsets.get(start);
     if (group) group.push(note);
-    else onsets.set(at, [note]);
+    else onsets.set(start, [note]);
   }
-  return Array.from(onsets, ([at, notes]) => ({ at, notes }));
+  const { start, end } = props.timeRange;
+  return Array.from(onsets, ([onset, notes]) => ({
+    onset,
+    at: (onset - start) / (end - start),
+    notes,
+  }));
 });
 
 interface Drag {
@@ -153,8 +159,8 @@ function keyEdit(event: KeyboardEvent, note: Note) {
     <div class="lane">
       <div ref="plot" class="plot">
         <div
-          v-for="{ at, notes } in groups"
-          :key="at"
+          v-for="{ onset, at, notes } in groups"
+          :key="onset"
           class="group"
           :style="{ left: `clamp(0px, ${at * 100}%, 100% - ${notes.length * 10}px)` }"
         >

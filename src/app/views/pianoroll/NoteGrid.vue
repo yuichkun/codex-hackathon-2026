@@ -5,6 +5,7 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vu
 import type { NotePatch, Transaction } from '../../../core/ops.ts';
 import type { Meter, Note, NoteRegion } from '../../../core/schema.ts';
 import { barTicks, beatTicks, formatPosition, pitchName } from '../../../core/time.ts';
+import type { TimeRange } from './timeRange.ts';
 import { displaySpan, movePatches, newNote, resizePatches } from './grid.ts';
 
 const props = defineProps<{
@@ -14,9 +15,11 @@ const props = defineProps<{
   mode: 'written' | 'played';
   snap: number;
   tool: 'draw' | 'select';
+  timeRange: TimeRange;
 }>();
 const emit = defineEmits<{
   select: [ids: string[]];
+  dragging: [active: boolean];
   transaction: [tx: Transaction];
   audition: [event: { pitch: number; velocity: number; on: boolean }];
 }>();
@@ -31,11 +34,17 @@ const beats = computed(() => {
   const bar = barTicks(props.meter);
   const markers = [];
   const origin = props.region.start;
-  for (let at = Math.ceil(origin / beat) * beat; at < origin + props.region.length; at += beat) {
+  // The area outside the region shows performance offsets. Keep beat marks on
+  // the song's grid and label negative pickup time with the preceding beat.
+  const from = origin + props.timeRange.start;
+  const to = origin + props.timeRange.end;
+  // Very distant offsets need a coarser ruler than individual beats.
+  const stride = to - from > 2048 * beat ? bar * Math.ceil((to - from) / (2048 * bar)) : beat;
+  for (let at = Math.ceil(from / stride) * stride; at < to; at += stride) {
     const measure = at % bar === 0;
     const label = measure
       ? String(Math.floor(at / bar) + 1).padStart(2, '0')
-      : String((at % bar) / beat + 1);
+      : String((((at % bar) + bar) % bar) / beat + 1);
     markers.push({ tick: at - origin, measure, label });
   }
   return markers;
@@ -43,7 +52,9 @@ const beats = computed(() => {
 const notes = computed(() =>
   props.region.notes.map((note) => ({ note, ...displaySpan(note, props.mode) })),
 );
-const percent = (tick: number) => `${(tick / props.region.length) * 100}%`;
+const widthPercent = (ticks: number) =>
+  `${(ticks / (props.timeRange.end - props.timeRange.start)) * 100}%`;
+const percent = (tick: number) => widthPercent(tick - props.timeRange.start);
 const top = (pitch: number) => (127 - pitch) * rowHeight;
 function centerPitch() {
   if (!viewport.value) return;
@@ -81,17 +92,33 @@ type Drag = (EditDrag | DrawDrag | SelectionDrag) & {
   current: Point;
 };
 const drag = shallowRef<Drag>();
+watch(
+  () => !!drag.value,
+  (active) => emit('dragging', active),
+  { flush: 'sync' },
+);
 function point(event: PointerEvent): Point {
   const rect = matrix.value!.getBoundingClientRect();
   return {
-    tick: Math.round(((event.clientX - rect.left) / rect.width) * props.region.length),
+    tick:
+      props.timeRange.start +
+      Math.round(
+        ((event.clientX - rect.left) / rect.width) * (props.timeRange.end - props.timeRange.start),
+      ),
     pitch: Math.max(0, Math.min(127, 127 - Math.floor((event.clientY - rect.top) / rowHeight))),
   };
 }
 const draft = computed(() => {
   const d = drag.value;
   return d?.action === 'draw'
-    ? newNote(d.origin.pitch, d.origin.tick, d.current.tick, props.snap, props.region.length)
+    ? newNote(
+        d.origin.pitch,
+        d.origin.tick,
+        d.current.tick,
+        props.snap,
+        props.region.length,
+        props.region.start,
+      )
     : null;
 });
 const box = computed(() => {
@@ -99,7 +126,7 @@ const box = computed(() => {
   if (d?.action !== 'select') return null;
   return {
     left: percent(Math.min(d.origin.tick, d.current.tick)),
-    width: percent(Math.abs(d.current.tick - d.origin.tick)),
+    width: widthPercent(Math.abs(d.current.tick - d.origin.tick)),
     top: `${top(Math.max(d.origin.pitch, d.current.pitch))}px`,
     height: `${(Math.abs(d.origin.pitch - d.current.pitch) + 1) * rowHeight}px`,
   };
@@ -143,6 +170,7 @@ function start(event: PointerEvent) {
     drag.value = { ...common, action: 'select', previous };
     if (!event.shiftKey) emit('select', []);
   } else {
+    if (origin.tick < 0 || origin.tick >= props.region.length) return;
     drag.value = { ...common, action: 'draw' };
   }
   matrix.value.setPointerCapture(event.pointerId);
@@ -161,9 +189,17 @@ function edit(d: Drag & EditDrag, to: Point) {
       to.pitch - d.origin.pitch,
       props.snap,
       props.region.length,
+      props.region.start,
     );
   } else {
-    patches = resizePatches(d.notes, d.anchor, delta, props.snap, props.region.length);
+    patches = resizePatches(
+      d.notes,
+      d.anchor,
+      delta,
+      props.snap,
+      props.region.length,
+      props.region.start,
+    );
   }
   const modified = patches.filter((patch) => {
     const note = props.region.notes.find((note) => note.id === patch.id);
@@ -274,6 +310,7 @@ watch(
   },
   { flush: 'post' },
 );
+watch(() => props.mode, reset);
 onBeforeUnmount(() => {
   reset();
   window.removeEventListener('blur', reset);
@@ -290,6 +327,7 @@ onBeforeUnmount(() => {
           :key="beat.tick"
           :class="['ruler-mark', { measure: beat.measure }]"
           :style="{ left: percent(beat.tick) }"
+          :data-tick="beat.tick"
           >{{ beat.label }}</span
         >
       </div>
@@ -344,6 +382,18 @@ onBeforeUnmount(() => {
             :class="{ dark: pitchName(pitch).includes('#'), octave: pitch % 12 === 0 }"
           ></div>
           <div
+            v-if="timeRange.start < 0"
+            class="outside before"
+            :style="{ width: percent(0) }"
+            title="Before region start"
+          ></div>
+          <div
+            v-if="timeRange.end > region.length"
+            class="outside after"
+            :style="{ left: percent(region.length) }"
+            title="After region end"
+          ></div>
+          <div
             v-for="beat in beats"
             :key="beat.tick"
             class="beat-line"
@@ -356,11 +406,11 @@ onBeforeUnmount(() => {
             class="note"
             :class="{ selected: selected.has(note.id), skill: readOnly }"
             :data-note-id="note.id"
-            :title="`${note.spelling ?? pitchName(note.pitch)} · ${formatPosition(props.region.start + note.start, meter)} · Velocity ${note.velocity}`"
+            :title="`${note.spelling ?? pitchName(note.pitch)} · Written ${formatPosition(region.start + note.start, meter)} · Played ${formatPosition(region.start + note.start + note.startOffset, meter)} · Velocity ${note.velocity}`"
             :style="{
               top: top(note.pitch) + 3 + 'px',
               left: percent(start),
-              width: percent(length),
+              width: widthPercent(length),
             }"
           >
             <span class="note-name">{{ note.spelling ?? pitchName(note.pitch) }}</span>
@@ -387,7 +437,7 @@ onBeforeUnmount(() => {
             :style="{
               top: top(draft.pitch) + 3 + 'px',
               left: percent(draft.start),
-              width: percent(draft.length),
+              width: widthPercent(draft.length),
             }"
           >
             {{ pitchName(draft.pitch) }}
@@ -509,6 +559,20 @@ onBeforeUnmount(() => {
 .pitch-row.octave,
 .beat-line.measure {
   border-color: color-mix(in srgb, var(--muted) 65%, var(--line));
+}
+.outside {
+  position: absolute;
+  inset-block: 0;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--muted) 11%, transparent);
+}
+.outside.before {
+  left: 0;
+  border-right: 1px dashed var(--muted);
+}
+.outside.after {
+  right: 0;
+  border-left: 1px dashed var(--muted);
 }
 .beat-line {
   position: absolute;
