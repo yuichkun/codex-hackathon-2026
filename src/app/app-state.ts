@@ -104,6 +104,7 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
   const ai = createAiSession(host.ai, {
     store,
     engine: () => engine,
+    prepareToListen,
     skills: {
       list: async () =>
         (await host.skills.list()).map((skill) => skill.name).join('\n') || 'No skills.',
@@ -116,6 +117,7 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
   let startupTimer: ReturnType<typeof setTimeout> | undefined;
   let errorTimer: ReturnType<typeof setTimeout> | undefined;
   let frame: number | undefined;
+  let sendingPlan: Promise<void> | undefined;
   let version = 0;
   let planSent = false;
   let disposed = false;
@@ -145,31 +147,49 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
     const snapshot = store.project;
     const plan = compilePlan(snapshot, { version: ++version });
     plugins.restoreParamDefaults(plan);
-    try {
-      const audio = plan.tracks.flatMap((track) => track.audio);
-      if (audio.length) {
-        const folder = projectFolder ?? snapshot.name;
-        await Promise.all(
-          audio.map(async (clip) => {
-            clip.file = await host.storage.pathOf(folder, clip.file);
-          }),
-        );
-      }
-      if (disposed || target !== engine || plan.version !== version || snapshot !== store.project)
-        return;
-      target.send({ cmd: 'setPlan', plan });
-      planSent = true;
-      for (const command of pending.splice(0)) target.send(command);
-    } catch (reason) {
-      showError(reason);
+    const audio = plan.tracks.flatMap((track) => track.audio);
+    if (audio.length) {
+      const folder = projectFolder ?? snapshot.name;
+      await Promise.all(
+        audio.map(async (clip) => {
+          clip.file = await host.storage.pathOf(folder, clip.file);
+        }),
+      );
     }
+    if (disposed || target !== engine || plan.version !== version || snapshot !== store.project)
+      return;
+    target.send({ cmd: 'setPlan', plan });
+    planSent = true;
+    for (const command of pending.splice(0)) target.send(command);
+  }
+
+  function updatePlan() {
+    sendingPlan = sendPlan();
+    void sendingPlan.catch(showError);
+  }
+
+  // Rendering reads the engine's last plan. Flush edits queued for the next frame
+  // and wait for any audio path lookups before measuring the project.
+  async function prepareToListen() {
+    if (engineKind.value === null) throw new Error('The playback engine is not ready.');
+    while (!disposed) {
+      if (frame !== undefined) {
+        cancelAnimationFrame(frame);
+        frame = undefined;
+        updatePlan();
+      }
+      const current = sendingPlan;
+      await current;
+      if (!disposed && current === sendingPlan && frame === undefined) return;
+    }
+    throw new Error('The project editor is closed.');
   }
 
   function schedulePlan() {
     if (engineKind.value === null || frame !== undefined) return;
     frame = requestAnimationFrame(() => {
       frame = undefined;
-      void sendPlan();
+      updatePlan();
     });
   }
 
@@ -194,7 +214,7 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
         clearTimeout(startupTimer);
         if (engineKind.value === null) {
           engineKind.value = event.engine;
-          void sendPlan();
+          updatePlan();
         }
       } else if (event.ev === 'error') {
         if (target.kind === 'native' && engineKind.value === null) useFallback();
@@ -217,7 +237,7 @@ export function createAppState(host: HostApi, makeFakeEngine = createFakeEngine)
     // The stand-in is immediately usable, including during the gesture that unlocks audio.
     if (target.kind === 'fake' && engineKind.value === null) {
       engineKind.value = 'fake';
-      void sendPlan();
+      updatePlan();
     }
   }
 
