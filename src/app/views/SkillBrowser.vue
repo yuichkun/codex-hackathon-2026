@@ -3,6 +3,7 @@
 defineProps<{
   skills: readonly { name: string; title: string; description: string }[];
   track?: string;
+  grooveMaterial?: boolean;
 }>();
 
 const emit = defineEmits<{ place: [name: string] }>();
@@ -23,10 +24,16 @@ const emit = defineEmits<{ place: [name: string] }>();
         <button
           type="button"
           :disabled="track === undefined"
-          :aria-label="`Place ${skill.title} in loop`"
+          :aria-label="
+            skill.name === 'drum-groove' && grooveMaterial
+              ? `Place ${skill.title} on selected phrase`
+              : `Place ${skill.title} in loop`
+          "
           @click="emit('place', skill.name)"
         >
-          Place in loop
+          {{
+            skill.name === 'drum-groove' && grooveMaterial ? 'Use selected phrase' : 'Place in loop'
+          }}
         </button>
       </li>
     </ul>

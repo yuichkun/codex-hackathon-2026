@@ -138,6 +138,170 @@ afterEach(() => {
 });
 
 describe('app-state', () => {
+  it('places a groove over just the selected input and restores the input and focus in one Undo', async () => {
+    const host = createBrowserHost();
+    const song = structuredClone(demoProject);
+    song.tracks[0]!.regions[0]!.start = 3 * PPQ;
+    song.loop = { enabled: true, start: PPQ, length: PPQ * 2 };
+    await host.storage.saveProject(song.name, song);
+    const engine = recordingEngine('fake');
+    const app = createAppState(host, () => engine.connection);
+    try {
+      await app.loaded;
+      await vi.waitFor(() => {
+        expect(app.skills.value.some(({ name }) => name === 'drum-groove')).toBe(true);
+        expect(engine.plans().at(-1)?.tracks[1]?.notes.length).toBeGreaterThan(0);
+      });
+      const source = app.focusedRegion.value!;
+      const before = engine.plans().at(-1)!;
+      const selection = app.session.value.selection;
+      app.placeSkill('drum-groove');
+      const placed = app.focusedRegion.value!;
+      expect(placed).toMatchObject({
+        start: source.start,
+        length: source.length,
+        source: { kind: 'skill', material: [source.id] },
+      });
+      expect(app.project.value.tracks[0]!.regions[0]).toEqual({ ...source, mute: true });
+      await vi.waitFor(() =>
+        expect(app.focusedRegion.value!.notes).toHaveLength(source.notes.length),
+      );
+      await vi.advanceTimersByTimeAsync(16);
+      expect(engine.plans().at(-1)!.tracks).toEqual(before.tracks);
+      expect(app.history.value).toHaveLength(1);
+      expect(app.undo()).toBe(true);
+      expect(app.focusedRegion.value).toEqual(source);
+      expect(app.session.value.selection).toEqual(selection);
+      expect(app.project.value.loop).toEqual(song.loop);
+      expect(app.history.value).toHaveLength(0);
+    } finally {
+      app.dispose();
+    }
+  });
+
+  it('leaves source controllers audible and uses the loop for a track without selected material', async () => {
+    const engine = recordingEngine('fake');
+    const app = createAppState(createBrowserHost(), () => engine.connection);
+    try {
+      await app.loaded;
+      await vi.waitFor(() =>
+        expect(app.skills.value.some(({ name }) => name === 'drum-groove')).toBe(true),
+      );
+      app.commit({
+        author: { kind: 'human' },
+        ops: [
+          {
+            op: 'setControllers',
+            region: 'r1',
+            controllers: [{ at: 0, controller: 64, value: 127 }],
+          },
+        ],
+      });
+      const before = app.project.value.tracks[0];
+      app.placeSkill('drum-groove');
+      expect(app.project.value.tracks[0]).toBe(before);
+      expect(app.error.value).toMatch(/MIDI controllers/);
+      app.setSession({
+        selection: { ...app.session.value.selection, tracks: ['t2'], regions: [] },
+      });
+      app.placeSkill('drum-groove');
+      expect(app.focusedRegion.value).toMatchObject({
+        start: app.project.value.loop.start,
+        length: app.project.value.loop.length,
+        source: { kind: 'skill', material: [] },
+      });
+      expect(app.project.value.tracks[0]).toBe(before);
+    } finally {
+      app.dispose();
+    }
+  });
+
+  it('auditions a groove on the normal engine without edits, then applies it as one undoable change', async () => {
+    const host = createBrowserHost();
+    const examples = host.skills.list;
+    host.skills.list = async () => (await examples()).filter(({ name }) => name === 'drum-groove');
+    const engine = recordingEngine('native');
+    const app = createAppState({ ...host, engine: engine.connection });
+    try {
+      await app.loaded;
+      engine.ready();
+      await vi.waitFor(() => expect(app.skills.value).toHaveLength(1));
+      app.placeSkill('drum-groove');
+      await vi.waitFor(() => expect(app.focusedRegion.value!.notes.length).toBeGreaterThan(0));
+      app.setLocalDrumKit('t1', {
+        36: { file: '/local/kick.wav', offsetSec: 0, durationSec: 0.1, gainDb: 0 },
+      });
+      await vi.advanceTimersByTimeAsync(16);
+      const baseline = engine.plans().at(-1)!;
+      const snapshot = app.store.project;
+      const steps = app.history.value.length;
+      app.play();
+      const transportCount = engine.commands.filter(({ cmd }) => cmd !== 'setPlan').length;
+
+      await app.previewDrumGroove([1, 1]);
+      await vi.advanceTimersByTimeAsync(16);
+      expect(app.drumPreview.value).toEqual([1, 1]);
+      const candidate = engine.plans().at(-1)!;
+      expect(candidate.tracks[0]!.audio.length).toBeGreaterThan(0);
+      expect(candidate.tracks[1]).toEqual(baseline.tracks[1]);
+      expect(candidate.loop).toEqual(baseline.loop);
+      expect(engine.commands.filter(({ cmd }) => cmd !== 'setPlan')).toHaveLength(transportCount);
+      expect(app.store.project).toBe(snapshot);
+      expect(app.history.value).toHaveLength(steps);
+
+      app.stopDrumPreview();
+      await vi.advanceTimersByTimeAsync(16);
+      expect(engine.plans().at(-1)!.tracks).toEqual(baseline.tracks);
+      await app.previewDrumGroove([1, 1]);
+      app.applyDrumPreview();
+      await vi.waitFor(() => expect(engine.plans().at(-1)!.tracks).toEqual(candidate.tracks));
+      expect(app.history.value).toHaveLength(steps + 1);
+      expect(app.undo()).toBe(true);
+      await vi.advanceTimersByTimeAsync(16);
+      expect(engine.plans().at(-1)!.tracks).toEqual(baseline.tracks);
+
+      const pending = app.previewDrumGroove([0, 0]);
+      app.setSession({ focusedRegion: 'r1' });
+      await pending;
+      expect(app.drumPreview.value).toBeNull();
+      app.applyDrumPreview();
+      expect(app.history.value).toHaveLength(steps);
+    } finally {
+      app.dispose();
+    }
+  });
+
+  it('binds local drum sounds only to native playback without changing the project or its history', async () => {
+    const host = createBrowserHost();
+    host.skills.list = async () => [];
+    const resolve = vi.spyOn(host.storage, 'pathOf');
+    const engine = recordingEngine('native');
+    const app = createAppState({ ...host, engine: engine.connection });
+    try {
+      await app.loaded;
+      engine.ready();
+      const project = app.store.project;
+      const initial = engine.plans().at(-1)!;
+      const kit = { 60: { file: '/local/test.wav', offsetSec: 0, durationSec: 0.2, gainDb: 0 } };
+      expect(app.setLocalDrumKit('t1', kit)).toBe(true);
+      await vi.advanceTimersByTimeAsync(16);
+      const withKit = engine.plans().at(-1)!;
+      expect(withKit.tracks[0]!.audio).toContainEqual(
+        expect.objectContaining({ file: '/local/test.wav', start: 0 }),
+      );
+      expect(withKit.tracks[0]!.notes.some(({ pitch }) => pitch === 60)).toBe(false);
+      expect(withKit.tracks[1]).toEqual(initial.tracks[1]);
+      expect(resolve).not.toHaveBeenCalled();
+      expect(app.store.project).toBe(project);
+      expect(app.store.history).toHaveLength(0);
+      expect(app.setLocalDrumKit('t1', null)).toBe(true);
+      await vi.advanceTimersByTimeAsync(16);
+      expect(engine.plans().at(-1)!.tracks).toEqual(initial.tracks);
+    } finally {
+      app.dispose();
+    }
+  });
+
   it('sends one plan per frame and restores the original pitch in one undo', async () => {
     const engine = recordingEngine('fake');
     const app = createAppState(createBrowserHost(), () => engine.connection);
