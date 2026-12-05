@@ -16,6 +16,7 @@ export function createBrowserHost(): HostApi {
   }));
   return {
     kind: 'browser',
+    voice: null,
     engine: null,
     ai: null,
     samples: {

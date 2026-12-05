@@ -19,6 +19,14 @@ export interface HostApi {
   readonly skills: HostSkills;
   /** null when this host has no AI. */
   readonly ai: HostAi | null;
+  /** A transcription credential from the Mac host, or null in a browser tab. */
+  readonly voice: HostVoice | null;
+}
+
+export interface HostVoice {
+  status(): Promise<{ state: 'off' | 'ready'; detail?: string }>;
+  /** Mints a fresh, short-lived client secret after the person starts voice input. */
+  token(): Promise<string>;
 }
 
 /** An entry in the approved library. The path is relative to samples/ and only for display. */
@@ -127,6 +135,8 @@ export interface HostBridge {
  * side: engine-process.ts, storage.ts, skills-build.ts, ai-bridge.ts.
  */
 export const CHANNELS = {
+  /** page → host, invoke(method): 'status' or 'token' for voice input. */
+  voice: 'voice',
   /** page → host: list() or bytes(id); host → page: the catalogue has changed. */
   samples: 'samples',
   samplesChanged: 'samples:changed',

@@ -1,0 +1,32 @@
+<!doctype html>
+<!-- Standalone voice controls driven by a simulated microphone and transcript. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Voice input · Demo project</title>
+    <style>
+      main {
+        width: min(100%, 38rem);
+        margin: 0 auto;
+        padding: clamp(16px, 5vw, 40px);
+      }
+      h1 {
+        margin: 0;
+        font-size: 24px;
+        letter-spacing: -0.03em;
+      }
+      .intro {
+        margin: 6px 0 18px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Voice input demo</h1>
+      <p class="intro">This demo simulates the microphone, transcript, and connection to Codex.</p>
+      <div id="voice"></div>
+    </main>
+    <script type="module" src="./voice.ts"></script>
+  </body>
+</html>
