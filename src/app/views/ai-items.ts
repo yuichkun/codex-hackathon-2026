@@ -37,6 +37,9 @@ export function toAiItems(events: readonly AiInputEvent[]): AiItem[] {
         }
         break;
       }
+      // Steering keeps the request ID but starts a new exchange. Preserve the
+      // text already shown before the user's direction as its own reply.
+      case 'human':
       case 'done': {
         const draft = drafts.get(id);
         if (draft) draft.partial = false;
@@ -44,7 +47,6 @@ export function toAiItems(events: readonly AiInputEvent[]): AiItem[] {
         items.push({ ...event, key });
         break;
       }
-      case 'human':
       case 'activity':
       case 'tool':
         items.push({ ...event, key });
