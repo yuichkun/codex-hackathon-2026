@@ -55,6 +55,11 @@ export function attachSkills(
   const regions = new Map<RegionId, SkillRegionStatus>();
   const inputs = new Map<RegionId, unknown[]>();
   const unfinished = new WeakMap<NoteRegion, unknown[]>();
+  // A failed run writes no derived notes, so its reason lives outside the store snapshots.
+  const failures = new WeakMap<
+    NoteRegion['source'],
+    { dependencies: unknown[]; reason: string }[]
+  >();
   const listeners = new Set<() => void>();
   let disposed = false;
   let listed = false;
@@ -72,6 +77,13 @@ export function attachSkills(
   ) {
     const id = region.id;
     unfinished.set(region, dependencies);
+    const saved = failures.get(region.source);
+    if (saved) {
+      failures.set(
+        region.source,
+        saved.filter((entry) => !sameInputs(entry.dependencies, dependencies)),
+      );
+    }
     try {
       const data = buildSkillInput(project, id, description.controls);
       const output = await runtime.run(name, data);
@@ -88,7 +100,10 @@ export function attachSkills(
       regions.set(id, { note: output.note });
     } catch (reason) {
       if (inputs.get(id) !== dependencies) return;
-      regions.set(id, { error: errorText(reason) });
+      const error = errorText(reason);
+      const previous = failures.get(region.source) ?? [];
+      failures.set(region.source, [...previous, { dependencies, reason: error }]);
+      regions.set(id, { error });
     }
     unfinished.delete(region);
     notify();
@@ -134,14 +149,19 @@ export function attachSkills(
         if (sameInputs(inputs.get(id), dependencies)) continue;
         inputs.set(id, dependencies);
         changed = true;
+        const restoredError = restoring
+          ? failures.get(source)?.find((entry) => sameInputs(entry.dependencies, dependencies))
+              ?.reason
+          : undefined;
         const error = circular
           ? 'This skill has a circular material reference.'
-          : (build?.error ?? (!build && listed ? `Unknown skill: ${source.skill}.` : undefined));
-        regions.set(id, error ? { error } : {});
+          : (build?.error ??
+            (!build && listed ? `Unknown skill: ${source.skill}.` : restoredError));
+        regions.set(id, error !== undefined ? { error } : {});
         // A completed history snapshot already contains the exact generated note IDs.
         // A snapshot left before its run finished still needs that output when revisited.
         if (
-          !error &&
+          error === undefined &&
           build?.description &&
           (!restoring || sameInputs(unfinished.get(region), dependencies))
         ) {
