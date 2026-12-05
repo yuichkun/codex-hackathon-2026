@@ -69,18 +69,20 @@ export function startEngine(binary: string, emit: (event: EngineEvent) => void) 
   let stopChild: (() => void) | undefined;
   let unavailable: string | undefined;
   let lastPlan: Extract<EngineCommand, { cmd: 'setPlan' }> | undefined;
-  const queue: EngineCommand[] = [];
+  let queue: EngineCommand[] = [];
   const awaitingReply = new Set<number>();
 
   function write(connection: Socket, command: EngineCommand): void {
     connection.write(JSON.stringify(command) + '\n');
     if (command.cmd === 'setPlan') lastPlan = command;
-    if ('id' in command) awaitingReply.add(command.id);
   }
 
   function rejectRequests(reason: string): void {
-    for (const re of awaitingReply) emit({ ev: 'error', re, message: reason });
+    // A request that failed before connecting must not run on the replacement engine.
+    queue = queue.filter((command) => !('id' in command));
+    const failed = [...awaitingReply];
     awaitingReply.clear();
+    for (const re of failed) emit({ ev: 'error', re, message: reason });
   }
 
   async function run(): Promise<void> {
@@ -163,8 +165,8 @@ export function startEngine(binary: string, emit: (event: EngineEvent) => void) 
         unavailable = failure;
         break;
       }
-      emit({ ev: 'error', message: failure });
       rejectRequests(failure);
+      emit({ ev: 'error', message: failure });
       await delay(backoff, undefined, { signal: lifetime.signal });
       backoff = Math.min(backoff * 2, 3000);
     }
@@ -176,11 +178,8 @@ export function startEngine(binary: string, emit: (event: EngineEvent) => void) 
     })
     .then(() => {
       if (!lifetime.signal.aborted && unavailable) emit({ ev: 'error', message: unavailable });
-      for (const command of queue) {
-        if ('id' in command) awaitingReply.add(command.id);
-      }
-      queue.length = 0;
       rejectRequests(unavailable ?? 'Native engine stopped');
+      queue.length = 0;
     });
 
   function close(): Promise<void> {
@@ -197,10 +196,10 @@ export function startEngine(binary: string, emit: (event: EngineEvent) => void) 
       } else if (unavailable || lifetime.signal.aborted) {
         if ('id' in command)
           emit({ ev: 'error', re: command.id, message: unavailable ?? 'Native engine stopped' });
-      } else if (socket && !socket.destroyed) {
-        write(socket, command);
       } else {
-        queue.push(command);
+        if ('id' in command) awaitingReply.add(command.id);
+        if (socket && !socket.destroyed) write(socket, command);
+        else queue.push(command);
       }
     },
   };

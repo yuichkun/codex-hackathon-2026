@@ -1,12 +1,17 @@
 #!/usr/bin/env node
 // A TCP peer for the host tests. Each test gives the executable its own directory
 // so it can observe the child PID and confirm that shutdown actually sent quit.
-import { writeFileSync } from 'node:fs';
+import { existsSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const port = Number(process.argv[process.argv.indexOf('--port') + 1]);
+const failOnce = new URL('fail-once', import.meta.url);
+if (existsSync(failOnce)) {
+  unlinkSync(failOnce);
+  process.exit(1);
+}
 let plan = null;
 
 const server = createServer(async (socket) => {
@@ -24,6 +29,9 @@ const server = createServer(async (socket) => {
   input.on('line', (line) => {
     const command = JSON.parse(line);
     switch (command.cmd) {
+      case 'listPlugins':
+        socket.write(JSON.stringify({ ev: 'plugins', re: command.id, plugins: [] }) + '\n');
+        break;
       case 'setPlan':
         plan = command.plan;
         break;

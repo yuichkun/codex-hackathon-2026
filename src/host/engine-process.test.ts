@@ -1,6 +1,6 @@
 // Exercise the native host transport through a real child and a loopback socket.
 // No Electron window, plugin or platform-specific engine is needed.
-import { chmod, copyFile, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { chmod, copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -17,13 +17,14 @@ const ready = {
   build: '音',
 } as const;
 
-async function setup(withBinary = true) {
+async function setup(startup: 'normal' | 'fail-once' | 'missing' = 'normal') {
   const directory = await mkdtemp(join(tmpdir(), 'engine-process-test-'));
   const binary = join(directory, 'engine.mjs');
-  if (withBinary) {
+  if (startup !== 'missing') {
     await copyFile(fixture, binary);
     await chmod(binary, 0o700);
   }
+  if (startup === 'fail-once') await writeFile(join(directory, 'fail-once'), '');
   const events: EngineEvent[] = [];
   const engine = startEngine(binary, (event) => events.push(event));
   onTestFinished(async () => {
@@ -81,6 +82,27 @@ describe('native engine transport', () => {
     await waitForEvent(events, { ...state, re: 2 });
   });
 
+  it('rejects queued requests once on startup failure and preserves queued transport commands', async () => {
+    const { engine, events } = await setup('fail-once');
+    engine.send({ cmd: 'listPlugins', id: 1 });
+    engine.send({ cmd: 'seek', ticks: 960 });
+    engine.send({ cmd: 'listPlugins', id: 2 });
+
+    for (const re of [1, 2]) {
+      await waitForEvent(events, { ev: 'error', re, message: expect.any(String) });
+    }
+    await waitForEvent(events, { ev: 'position', ticks: 960, playing: false });
+    engine.send({ cmd: 'listPlugins', id: 3 });
+    await waitForEvent(events, { ev: 'plugins', re: 3, plugins: [] });
+    await engine.close();
+
+    for (const re of [1, 2]) {
+      expect(events.filter((event) => 're' in event && event.re === re)).toEqual([
+        { ev: 'error', re, message: expect.any(String) },
+      ]);
+    }
+  });
+
   it('sends quit to the running child and waits for it to stop', async () => {
     const { directory, engine, events } = await setup();
     await waitForEvent(events, ready);
@@ -106,7 +128,7 @@ describe('native engine transport', () => {
   });
 
   it('reports a missing executable once', async () => {
-    const { engine, events } = await setup(false);
+    const { engine, events } = await setup('missing');
     await vi.waitFor(() => expect(events).toHaveLength(1));
     await engine.close();
     expect(events).toEqual([{ ev: 'error', message: expect.any(String) }]);
