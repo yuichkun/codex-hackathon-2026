@@ -249,6 +249,58 @@ describe('apply', () => {
     expect(replaced.project.nextId.n).toBe(15);
   });
 
+  it('records only the explicit controls a person sets when placing a skill', () => {
+    const place = {
+      op: 'placeSkill',
+      track: 't1',
+      start: 0,
+      length: PPQ,
+      skill: 'bounce',
+    } as const;
+    const values = { density: 0, swing: false };
+    const humanPlacement = accepted(demo, [{ ...place, values }, place]);
+    const aiPlacement = accepted(demo, [{ ...place, values }], { kind: 'ai', agent: 'codex' });
+    expect(noteRegion(humanPlacement.project, 'r3').source).toMatchObject({
+      values,
+      touched: ['density', 'swing'],
+    });
+    expect(noteRegion(humanPlacement.project, 'r4').source).toMatchObject({
+      values: {},
+      touched: [],
+    });
+    expect(noteRegion(aiPlacement.project, 'r3').source).toMatchObject({ values, touched: [] });
+  });
+
+  it.each(['audio/phrase.wav', 'phrase.wav', './audio/takes/../phrase.wav'])(
+    'preserves the project-relative audio reference %s',
+    (file) => {
+      const { project } = accepted(demo, [
+        { op: 'addAudioRegion', track: 't1', start: 0, audio: { ...audio, file } },
+      ]);
+      expect(project.tracks[0]!.regions.at(-1)).toMatchObject({ kind: 'audio', audio: { file } });
+    },
+  );
+
+  it.each([
+    '/Music/phrase.wav',
+    'C:\\Music\\phrase.wav',
+    '\\\\studio\\phrase.wav',
+    '../phrase.wav',
+    'file:///Music/phrase.wav',
+    '',
+    'audio/',
+  ])('rejects audio references that do not name a file in the project (%j)', (file) => {
+    expect(
+      apply(demo, {
+        author: human,
+        ops: [{ op: 'addAudioRegion', track: 't1', start: 0, audio: { ...audio, file } }],
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: { code: 'invalid', index: 0, message: expect.stringContaining('relative path') },
+    });
+  });
+
   it('remembers only the controls changed by a human and restores a detached skill source', () => {
     const placed = accepted(demo, [
       {

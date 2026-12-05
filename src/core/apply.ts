@@ -481,13 +481,18 @@ function skillValues(values: SkillSource['values'] = {}): SkillSource['values'] 
   );
 }
 
-function buildSkill(project: Project, op: Extract<Op, { op: 'placeSkill' }>): SkillSource {
+function buildSkill(
+  project: Project,
+  op: Extract<Op, { op: 'placeSkill' }>,
+  author: Author,
+): SkillSource {
+  const values = skillValues(op.values);
   return {
     kind: 'skill',
     skill: textValue(op.skill, 'skill folder name'),
-    values: skillValues(op.values),
+    values,
     curves: {},
-    touched: [],
+    touched: author.kind === 'human' ? Object.keys(values) : [],
     material: skillMaterial(project, op.material === undefined ? [] : op.material),
     seed: numeric(op.seed === undefined ? 1 : op.seed, 'Skill seed'),
   };
@@ -551,7 +556,37 @@ function editSkill(
 
 type CreateRegionOp = Extract<Op, { op: 'addNoteRegion' | 'placeSkill' | 'addAudioRegion' }>;
 
-function createRegion(project: Project, op: CreateRegionOp): string {
+function staysInsideProject(path: string): boolean {
+  const parts = path.split('/');
+  const name = parts.at(-1);
+  if (!name || name === '.' || name === '..') return false;
+  let depth = 0;
+  for (const part of parts) {
+    if (part === '..') {
+      if (depth === 0) return false;
+      depth--;
+    } else if (part && part !== '.') {
+      depth++;
+    }
+  }
+  return true;
+}
+
+function isProjectFile(file: string): boolean {
+  if (
+    typeof file !== 'string' ||
+    file.includes('\0') ||
+    /^(?:[\\/]|[a-z]:|file:|[a-z][a-z0-9+.-]*:\/\/)/i.test(file)
+  )
+    return false;
+  // A backslash is a filename character on macOS but a separator on Windows.
+  return (
+    staysInsideProject(file) &&
+    (!file.includes('\\') || staysInsideProject(file.replaceAll('\\', '/')))
+  );
+}
+
+function createRegion(project: Project, op: CreateRegionOp, author: Author): string {
   const track = editTrack(project, op.track);
   const base = {
     id: nextId(project, 'r'),
@@ -561,8 +596,11 @@ function createRegion(project: Project, op: CreateRegionOp): string {
   };
   let region: Region;
   if (op.op === 'addAudioRegion') {
-    if (typeof op.audio.file !== 'string' || !op.audio.file)
-      reject('invalid', 'Choose an audio file for this region.');
+    if (!isProjectFile(op.audio.file))
+      reject(
+        'invalid',
+        'Choose an audio file inside the project folder and supply its relative path.',
+      );
     numeric(op.audio.durationSec, 'audio duration in seconds', 0);
     const {
       length = secondsToTicks(op.audio.durationSec, project.tempoBpm),
@@ -585,7 +623,7 @@ function createRegion(project: Project, op: CreateRegionOp): string {
       kind: 'notes',
       length,
       controllers: [],
-      source: op.op === 'placeSkill' ? buildSkill(project, op) : { kind: 'manual' },
+      source: op.op === 'placeSkill' ? buildSkill(project, op, author) : { kind: 'manual' },
       notes:
         op.op === 'addNoteRegion'
           ? newNotes(project, op.notes === undefined ? [] : op.notes, length)
@@ -650,7 +688,7 @@ function applyOp(project: Project, op: Op, author: Author): string | null {
     case 'addNoteRegion':
     case 'addAudioRegion':
     case 'placeSkill':
-      return createRegion(project, op);
+      return createRegion(project, op, author);
     case 'setRegion':
       setRegion(project, op);
       return null;
